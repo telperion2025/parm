@@ -839,6 +839,9 @@ procedure fpc_invalidpointer;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 procedure fpc_stackcheck(stack_size:SizeUInt); compilerproc;
 {$endif}
 
+{$ifdef cpullvm}
+procedure fpc_maskfpuexceptions; compilerproc;
+{$endif cpullvm}
 procedure fpc_InitializeUnits; compilerproc;
 procedure fpc_LibInitializeUnits;compilerproc;
 procedure fpc_do_exit;compilerproc;

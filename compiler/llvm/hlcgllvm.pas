@@ -176,7 +176,7 @@ implementation
     verbose,cutils,globals,fmodule,constexp,systems,
     defutil,llvmdef,llvmsym,
     aasmtai,aasmcpu,
-    aasmllvm,aasmllvmmetadata,llvmbase,llvminfo,tgllvm,
+    aasmllvm,aasmllvmmetadata,llvmbase,llvmfeatures,llvminfo,tgllvm,
     symtable,symllvm,
     paramgr,
     pass_2,procinfo,llvmpi,cpuinfo,cgobj,cgllvm,cghlcpu,
@@ -1516,7 +1516,7 @@ implementation
       intrinsic: TIDString;
     begin
       op:=llvmconvop(fromsize,tosize,true);
-      if (cs_opt_fastmath in current_settings.optimizerswitches) or
+      if llvm_default_fpenv or
          not(llvmflag_constrained_fptrunc_fpext in llvmversion_properties[current_settings.llvmversion]) or
          not(op in [la_fptrunc,la_fpext]) then
         list.concat(taillvm.op_reg_size_reg_size(op,reg2,fromsize,reg1,tosize))

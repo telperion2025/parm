@@ -194,6 +194,10 @@ procedure fpc_cpuinit;
         by zero exceptions }
       DefaultFPUControlWord:=(getfpcr and $ff3fffff and not(qword(fpu_exception_mask))) or
         fpu_dze or fpu_ofe or fpu_ioe;
+{$ifdef cpullvm}
+    if maskfpuexceptions then
+      DefaultFPUControlWord:=DefaultFPUControlWord and not(qword(fpu_exception_mask));
+{$endif cpullvm}
     SysInitFPU;
   end;
 

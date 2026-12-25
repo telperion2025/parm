@@ -6964,7 +6964,7 @@ implementation
          inlininginfo:=nil;
          deprecatedmsg:=nil;
          genericdecltokenbuf:=nil;
-         if cs_opt_fastmath in current_settings.optimizerswitches then
+         if [cs_opt_fastmath,cs_opt_relaxfp]*current_settings.optimizerswitches<>[] then
            include(implprocoptions, pio_fastmath);
       end;
 

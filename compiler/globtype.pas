@@ -388,7 +388,13 @@ interface
          cs_opt_use_load_modify_store,
          cs_opt_unused_para,
          cs_opt_consts,
-         cs_opt_forloop
+         cs_opt_forloop,
+         { Assume that the default floating point environment is active: round to
+           nearest and no trapping floating point exceptions. Unlike with
+           cs_opt_fastmath, results do not change under that assumption. Only
+           used by the LLVM code generator.
+         }
+         cs_opt_relaxfp
        );
        toptimizerswitches = set of toptimizerswitch;
 
@@ -462,7 +468,7 @@ interface
          'ORDERFIELDS','FASTMATH','DEADVALUES','REMOVEEMPTYPROCS',
          'CONSTPROP',
          'DEADSTORE','FORCENOSTACKFRAME','USELOADMODIFYSTORE',
-         'UNUSEDPARA','CONSTS','FORLOOP'
+         'UNUSEDPARA','CONSTS','FORLOOP','RELAXFP'
        );
        WPOptimizerSwitchStr : array [twpoptimizerswitch] of string[14] = (
          'DEVIRTCALLS','OPTVMTS','SYMBOLLIVENESS'

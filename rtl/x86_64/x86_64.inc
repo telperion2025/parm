@@ -1777,6 +1777,13 @@ procedure fpc_cpuinit;
         Default8087CW:=Get8087CW;
         DefaultMXCSR:=GetMXCSR;
       end;
+{$ifdef cpullvm}
+    if maskfpuexceptions then
+      begin
+        Default8087CW:=Default8087CW or $3f;
+        DefaultMXCSR:=DefaultMXCSR or $1f80;
+      end;
+{$endif cpullvm}
     SysInitFPU;
     SysResetFPU;
     asm

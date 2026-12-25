@@ -67,6 +67,11 @@ const
 var
   { widechar, because also used by widestring -> pwidechar conversions }
   emptychar : widechar;public name 'FPC_EMPTYCHAR';
+{$ifdef cpullvm}
+  { set if the main program was compiled under the assumption that floating
+    point exceptions do not trap }
+  maskfpuexceptions : boolean;
+{$endif cpullvm}
 {$ifndef FPC_NO_GENERIC_STACK_CHECK}
   { if the OS does the stack checking, we don't need any stklen from the
     main program }
@@ -1184,6 +1189,16 @@ type
 var
   InitFinalTable : TInitFinalTable;external name 'INITFINAL';
 {$endif FPC_HAS_INDIRECT_ENTRY_INFORMATION}
+
+
+{$ifdef cpullvm}
+{ called before fpc_InitializeUnits by programs compiled under the assumption
+  that floating point exceptions do not trap; fpc_cpuinit then masks them }
+procedure fpc_maskfpuexceptions;[public,alias:'FPC_MASKFPUEXCEPTIONS']; compilerproc;
+begin
+  maskfpuexceptions:=true;
+end;
+{$endif cpullvm}
 
 
 procedure fpc_InitializeUnits;[public,alias:'FPC_INITIALIZEUNITS']; compilerproc;

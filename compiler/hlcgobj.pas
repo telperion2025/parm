@@ -752,6 +752,9 @@ implementation
 {$ifdef x86}
        cgx86,
 {$endif x86}
+{$ifdef llvm}
+       llvmfeatures,
+{$endif llvm}
        ncgutil;
 
 
@@ -5186,6 +5189,14 @@ implementation
          { initialize units }
          if not(current_module.islibrary) then
            begin
+{$ifdef llvm}
+             { LLVM may execute floating point operations speculatively if it can
+               assume the default floating point environment, so trapping
+               exceptions could occur in correct programs. In libraries, the
+               floating point environment is managed by the host program. }
+             if llvm_default_fpenv then
+               g_call_system_proc(list,'fpc_maskfpuexceptions',[],nil).resetiftemp;
+{$endif llvm}
              if tf_init_final_units_by_calls in target_info.flags then
                begin
                  { Only insert call if there are init functions }
