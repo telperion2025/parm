@@ -1046,7 +1046,14 @@ implementation
           if not(po_external in pd.procoptions) then
             writer.AsmWrite(' nobuiltin');
           if po_noreturn in pd.procoptions then
-            writer.AsmWrite(' noreturn');
+            begin
+              writer.AsmWrite(' noreturn');
+              { don't merge calls to e.g. fpc_rangeerror, as then the address
+                in the error message/backtrace no longer identifies the source
+                line that caused the error }
+              if current_settings.llvmversion>=llvmver_11_0 then
+                writer.AsmWrite(' nomerge');
+            end;
           if pio_thunk in pd.implprocoptions then
             writer.AsmWrite(' "thunk"');
           if llvmflag_null_pointer_valid_new in llvmversion_properties[current_settings.llvmversion] then

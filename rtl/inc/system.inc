@@ -1014,24 +1014,24 @@ function InterLockedCompareExchangePointer (var Target: pointer; NewValue: point
 {$endif FPC_SYSTEM_HAS_EXPLICIT_INTERLOCKED_POINTER}
 {$endif FPC_HAS_EXPLICIT_INTERLOCKED_POINTER}
 
-procedure fpc_objecterror; compilerproc;
+procedure fpc_objecterror;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(210,get_pc_addr,get_frame);
 end;
 
-procedure fpc_rangeerror;[public,alias:'FPC_RANGEERROR']; compilerproc;
+procedure fpc_rangeerror;[public,alias:'FPC_RANGEERROR'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(201,get_pc_addr,get_frame);
 end;
 
 
-procedure fpc_divbyzero;[public,alias:'FPC_DIVBYZERO']; compilerproc;
+procedure fpc_divbyzero;[public,alias:'FPC_DIVBYZERO'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
 end;
 
 
-procedure fpc_overflow;[public,alias:'FPC_OVERFLOW']; compilerproc;
+procedure fpc_overflow;[public,alias:'FPC_OVERFLOW'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(215,get_pc_addr,get_frame);
 end;
@@ -1043,7 +1043,7 @@ begin
 end;
 
 
-procedure fpc_invalidpointer; [public,alias:'FPC_INVALIDPOINTER']; compilerproc;
+procedure fpc_invalidpointer; [public,alias:'FPC_INVALIDPOINTER'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(216,get_pc_addr,get_frame);
 end;

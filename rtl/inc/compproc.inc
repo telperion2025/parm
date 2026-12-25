@@ -827,12 +827,14 @@ procedure fpc_largeset_comp_sets(set1,set2 : pointer;size : longint); compilerpr
 procedure fpc_largeset_contains_sets(set1,set2 : pointer; size: longint); compilerproc;
 {$endif LARGESETS}
 
-procedure fpc_objecterror; compilerproc;
-procedure fpc_rangeerror; compilerproc;
-procedure fpc_divbyzero; compilerproc;
-procedure fpc_overflow; compilerproc;
+{ LLVM can optimise code with checks much better if it knows that failed checks
+  never return }
+procedure fpc_objecterror;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
+procedure fpc_rangeerror;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
+procedure fpc_divbyzero;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
+procedure fpc_overflow;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 procedure fpc_iocheck; compilerproc;
-procedure fpc_invalidpointer; compilerproc;
+procedure fpc_invalidpointer;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 {$ifndef FPC_NO_GENERIC_STACK_CHECK}
 procedure fpc_stackcheck(stack_size:SizeUInt); compilerproc;
 {$endif}
