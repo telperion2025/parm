@@ -6,14 +6,14 @@
 #   BOOTSTRAP_COMPILER  ppca64 or ppcx64 of Free Pascal 3.2.2
 #   WORK    folder for the build, the logs and the finished files
 #   COMMIT  what to build, HEAD if left out. Uncommitted changes are left out.
+#           Not used in an unpacked source package, which is built as it is.
 #   JOBS    packages to build at the same time, 4 if left out
 set -eo pipefail
-[ $# -ge 2 ] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd -P)
-repo=$(git -C "$here" rev-parse --show-toplevel)
+repo=$(cd "$here/../.." && pwd -P)
 boot=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
 mkdir -p "$2"; work=$(cd "$2" && pwd -P)
-commit=$(git -C "$repo" rev-parse "${3:-HEAD}")
 jobs=${JOBS:-4}
 
 case $(uname -m) in
@@ -29,15 +29,25 @@ if [ "$(uname)" = Darwin ]; then
 else
   target=$cpu-linux
 fi
-src=$work/src; log=$work/log; stage=$work/stage
-rm -rf "$src" "$log" "$stage"; mkdir -p "$src" "$log" "$stage"
+src=$work/src; log=$work/log; stage=$work/stage; clean=$work/source
+case $work/ in "$repo"/*) echo "WORK has to be outside the source" >&2; exit 1;; esac
+rm -rf "$src" "$log" "$stage" "$clean"; mkdir -p "$log" "$stage" "$clean"
 
 step() { # NAME command...
   local name=$1; shift; echo "$(date +%H:%M:%S) $name"
   "$@" > "$log/$name.log" 2>&1 || { tail -25 "$log/$name.log"; echo "FAILED, see $log/$name.log" >&2; exit 1; }
 }
 
-git -C "$repo" archive "$commit" | tar -x -C "$src"
+# a source package has the file COMMIT, a clone has .git
+if [ -f "$repo/COMMIT" ]; then
+  cp -R "$repo/." "$clean/"
+else
+  commit=$(git -C "$repo" rev-parse "${3:-HEAD}")
+  git -C "$repo" archive "$commit" | tar -x -C "$clean"
+  echo "$commit" > "$clean/COMMIT"
+fi
+commit=$(cat "$clean/COMMIT")
+cp -R "$clean" "$src"
 version=$(cat "$src/installer/parm/VERSION")
 name=parm-$version-$target
 files=$src/installer/parm
@@ -93,7 +103,7 @@ cp "$files/parm-setup" "$root/bin/"
 cp -R "$base/lib/fpc/$fpc/units" "$root/lib/fpc/$fpc/"
 cp "$files/fpc.cfg" "$files/parm-user.cfg" "$root/etc/"
 cp "$work/probe/etc/parm-local.cfg" "$root/etc/"
-git -C "$repo" archive "$commit" rtl packages | tar -x -C "$root/src"
+cp -R "$clean/rtl" "$clean/packages" "$root/src/"
 cp "$files/install.sh" "$root/"
 cp "$files/GUIDE.md" "$root/doc/"
 cp "$src/compiler/COPYING.txt" "$root/doc/COPYING-compiler.txt"
@@ -115,7 +125,8 @@ J
 echo "$(date +%H:%M:%S) packing"
 tar -C "$stage" -czf "$work/$name.tar.gz" "$name"
 # the licences ask for the complete source next to a package that is shared
-git -C "$repo" archive --prefix="parm-$version-source/" "$commit" | gzip > "$work/parm-$version-source.tar.gz"
+mv "$clean" "$stage/parm-$version-source"
+tar -C "$stage" -czf "$work/parm-$version-source.tar.gz" "parm-$version-source"
 cd "$work"
 { shasum -a 256 "$name.tar.gz" "parm-$version-source.tar.gz" 2>/dev/null ||
   sha256sum "$name.tar.gz" "parm-$version-source.tar.gz"; } | tee SHA256SUMS
