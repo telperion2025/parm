@@ -1347,11 +1347,13 @@ begin
       addr:=nil;
       memoffset:=0;
       mappedsize:=0;
+      MapMachO:=false;
     end
   else
     begin
        memoffset:=offset and (pagesize - 1);
        mappedsize:=len+(offset and (pagesize-1));
+       MapMachO:=true;
     end;
 end;
 

@@ -754,7 +754,7 @@ begin
   while count > 0 do
   begin
 {$ifdef DEBUG_DWARF_PARSER}
-    temp := er.ReadLEB128();
+    temp := ReadLEB128();
     DEBUG_WRITELN('Skipping LEB128 : ', temp);
 {$else DEBUG_DWARF_PARSER}
     repeat
