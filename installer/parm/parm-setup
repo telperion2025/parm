@@ -1,0 +1,79 @@
+#!/bin/sh
+# Finds this computer's developer tools, writes what PARM needs to know about
+# them into etc/parm-local.cfg, and compiles a small program as a check.
+# Run it again after installing, updating or removing Xcode.
+set -e
+home=$(cd "$(dirname "$0")/.." && pwd -P)
+cfg=$home/etc/parm-local.cfg
+fail() { echo "parm-setup: $*" >&2; exit 1; }
+
+if [ "$(uname)" = Darwin ]; then
+  xcode-select -p >/dev/null 2>&1 ||
+    fail "Apple's command line tools are missing. Install them with: xcode-select --install"
+fi
+version=$(clang --version 2>/dev/null) || fail "clang is missing or doesn't run"
+number=$(echo "$version" | sed -n 's/.*clang version \([0-9][0-9]*\.[0-9][0-9]*\.*[0-9]*\).*/\1/p' | head -1)
+major=${number%%.*}
+[ -n "$major" ] || fail "can't read the version of clang: $version"
+
+# the newest format of LLVM's code that both PARM and this clang know
+case $version in
+  *Apple*)
+    case $number in
+      14.0.3*) llvm=Xcode-14.3;;
+      14.*) llvm=Xcode-14.0;;
+      15.*) llvm=Xcode-15;;
+      *) [ "$major" -ge 16 ] || fail "Apple clang $number is too old, PARM needs 14 or later"
+         llvm=Xcode-16;;
+    esac;;
+  *)
+    [ "$major" -ge 14 ] || fail "clang $number is too old, PARM needs 14 or later"
+    if [ "$major" -gt 22 ]; then llvm=22.0; else llvm=$major.0; fi;;
+esac
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/parm-setup.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+{
+  echo "# written by parm-setup for clang $number"
+  echo "-Clv$llvm"
+  if [ "$(uname)" = Darwin ]; then
+    sdk=$(xcrun --sdk macosx --show-sdk-path) || fail "can't find the macOS SDK"
+    # the name without a version stays valid when the SDK is updated
+    plain=$(dirname "$sdk")/MacOSX.sdk
+    [ ! -d "$plain" ] || sdk=$plain
+    echo "-XR$sdk"
+  else
+    echo "-Fl$(dirname "$(clang -print-libgcc-file-name)")"
+    crt=$(clang -print-file-name=crtbeginS.o)
+    [ "$crt" = crtbeginS.o ] || echo "-Fl$(dirname "$crt")"
+  fi
+} > "$tmp/local.cfg"
+cp "$tmp/local.cfg" "$cfg.new"
+mv "$cfg.new" "$cfg"
+
+if [ -f "$HOME/.fpc.cfg" ]; then
+  echo "Warning: $HOME/.fpc.cfg is read instead of PARM's own settings."
+  echo "PARM won't find its units until you rename that file."
+fi
+
+cat > "$tmp/check.pas" <<'P'
+{$mode objfpc}{$H+}
+uses SysUtils, Classes;
+var
+  l: TStringList;
+begin
+  l := TStringList.Create;
+  try
+    l.Add('PARM');
+    l.Add('works');
+    WriteLn(l[0], ' ', l[1]);
+    raise Exception.Create('check');
+  except
+    on Exception do l.Free;
+  end;
+end.
+P
+(cd "$tmp" && "$home/bin/fpc" -O2 -ocheck check.pas > log 2>&1) || {
+  cat "$tmp/log" >&2; fail "the check program didn't compile"; }
+[ "$("$tmp/check")" = "PARM works" ] || fail "the check program didn't run correctly"
+echo "PARM is ready: $home/bin/parm (clang $number)"

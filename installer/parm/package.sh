@@ -1,0 +1,102 @@
+#!/bin/bash
+# Builds PARM and packs it for the kind of computer it runs on: a Mac with
+# Apple silicon, or Linux on ARM64 or x86-64.
+#
+# usage: package.sh BOOTSTRAP_COMPILER WORK [COMMIT]
+#   BOOTSTRAP_COMPILER  ppca64 or ppcx64 of Free Pascal 3.2.2
+#   WORK    folder for the build, the logs and the finished files
+#   COMMIT  what to build, HEAD if left out. Uncommitted changes are left out.
+#   JOBS    packages to build at the same time, 4 if left out
+set -eo pipefail
+[ $# -ge 2 ] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1; }
+here=$(cd "$(dirname "$0")" && pwd -P)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+boot=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
+mkdir -p "$2"; work=$(cd "$2" && pwd -P)
+commit=$(git -C "$repo" rev-parse "${3:-HEAD}")
+jobs=${JOBS:-4}
+
+case $(uname -m) in
+  arm64|aarch64) cpu=aarch64; ppc=ppca64;;
+  x86_64) cpu=x86_64; ppc=ppcx64;;
+  *) echo "unsupported processor" >&2; exit 1;;
+esac
+if [ "$(uname)" = Darwin ]; then
+  target=$cpu-darwin
+  # what the oldest Macs with Apple silicon run. No -Cp here: the default
+  # processor is the one that all of them can run.
+  export MACOSX_DEPLOYMENT_TARGET=11.0
+else
+  target=$cpu-linux
+fi
+src=$work/src; log=$work/log; stage=$work/stage
+rm -rf "$src" "$log" "$stage"; mkdir -p "$src" "$log" "$stage"
+
+step() { # NAME command...
+  local name=$1; shift; echo "$(date +%H:%M:%S) $name"
+  "$@" > "$log/$name.log" 2>&1 || { tail -25 "$log/$name.log"; echo "FAILED, see $log/$name.log" >&2; exit 1; }
+}
+
+git -C "$repo" archive "$commit" | tar -x -C "$src"
+version=$(cat "$src/installer/parm/VERSION")
+name=parm-$version-$target
+files=$src/installer/parm
+
+# SYS and LLVM: the same settings that parm-setup writes on the user's computer
+mkdir -p "$work/probe/bin" "$work/probe/etc"
+sed '/^if \[ -f "\$HOME/,$d' "$files/parm-setup" > "$work/probe/bin/parm-setup"
+sh "$work/probe/bin/parm-setup"
+llvm=$(grep '^-Clv' "$work/probe/etc/parm-local.cfg")
+sys=$(grep -v '^#\|^-Clv' "$work/probe/etc/parm-local.cfg" | tr '\n' ' ')
+
+step compiler make -C "$src/compiler" cycle LLVM=1 FPC="$boot" OPT="-O2 $sys" OPTNEW="$llvm"
+new=$src/compiler/$ppc
+opt="-O2 $llvm $sys"
+step rtl make -C "$src/rtl" clean all FPC="$new" OPT="$opt"
+step packages make -C "$src/packages" all FPC="$new" OPT="$opt" FPMAKEOPT="-T $jobs"
+step tools make -C "$src/compiler/utils" all FPC="$new" OPT="$opt"
+step utils make -C "$src/utils" all FPC="$new" OPT="$opt" FPMAKEOPT="-T $jobs"
+
+root=$stage/$name; base=$work/installed; rm -rf "$base"
+for d in rtl packages compiler/utils utils; do
+  step "install-$(echo $d | tr / -)" make -C "$src/$d" install FPC="$new" OPT="$opt" INSTALL_PREFIX="$base"
+done
+fpc=$("$new" -iV)
+mkdir -p "$root/bin" "$root/etc" "$root/lib/fpc/$fpc" "$root/src" "$root/doc"
+cp "$new" "$root/bin/"
+# fppkg and fpcmkcfg are left out: they are set up for Free Pascal itself
+for t in fpc fpcres fpcreslipo ppudump ppumove ppufiles ppdep ptop h2pas instantfpc fpcmake delp rstconv data2inc; do
+  [ ! -f "$base/bin/$t" ] || cp "$base/bin/$t" "$root/bin/"
+done
+ln -s fpc "$root/bin/parm"
+cp "$files/parm-setup" "$root/bin/"
+cp -R "$base/lib/fpc/$fpc/units" "$root/lib/fpc/$fpc/"
+cp "$files/fpc.cfg" "$files/parm-user.cfg" "$root/etc/"
+cp "$work/probe/etc/parm-local.cfg" "$root/etc/"
+git -C "$repo" archive "$commit" rtl packages | tar -x -C "$root/src"
+cp "$files/install.sh" "$root/"
+cp "$files/GUIDE.md" "$root/doc/"
+cp "$src/compiler/COPYING.txt" "$root/doc/COPYING-compiler.txt"
+cp "$src/rtl/COPYING.txt" "$root/doc/COPYING-libraries.txt"
+cp "$src/rtl/COPYING.FPC" "$root/doc/COPYING-libraries-exception.txt"
+chmod 755 "$root"/bin/* "$root/install.sh"
+cat > "$root/parm.json" <<J
+{
+  "name": "PARM",
+  "version": "$version",
+  "commit": "$commit",
+  "fpcVersion": "$fpc",
+  "compiler": "bin/fpc",
+  "target": "$target",
+  "source": "src"
+}
+J
+
+echo "$(date +%H:%M:%S) packing"
+tar -C "$stage" -czf "$work/$name.tar.gz" "$name"
+# the licences ask for the complete source next to a package that is shared
+git -C "$repo" archive --prefix="parm-$version-source/" "$commit" | gzip > "$work/parm-$version-source.tar.gz"
+cd "$work"
+{ shasum -a 256 "$name.tar.gz" "parm-$version-source.tar.gz" 2>/dev/null ||
+  sha256sum "$name.tar.gz" "parm-$version-source.tar.gz"; } | tee SHA256SUMS
+ls -lh "$name.tar.gz" "parm-$version-source.tar.gz"
