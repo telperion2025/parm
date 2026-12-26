@@ -2722,6 +2722,7 @@ implementation
             else
               begin
                 third:=cinlinenode.create(in_get_frame,false,nil);
+                include(third.flags,nf_internal);
                 current_addr:=clabelnode.create(cnothingnode.create,clabelsym.create('$raiseaddr'));
                 include(current_addr.flags,nf_internal);
                 addstatement(statements,current_addr);

@@ -1056,7 +1056,13 @@ implementation
             writer.AsmWrite(' returns_twice');
           if (([po_noinline,po_assembler]* pd.procoptions) <> []) or
              (pio_inline_forbidden in pd.implprocoptions) then
-            writer.AsmWrite(' noinline')
+            begin
+              writer.AsmWrite(' noinline');
+              { uses its own frame -> the frame must not be gone yet when the
+                last routine it calls runs }
+              if pio_inline_forbidden in pd.implprocoptions then
+                writer.AsmWrite(' "disable-tail-calls"="true"');
+            end
           else if po_inline in pd.procoptions then
             writer.AsmWrite(' inlinehint');
 

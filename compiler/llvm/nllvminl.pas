@@ -58,7 +58,7 @@ implementation
        symconst,symtype,symdef,defutil,
        compinnr,
        nutils,nadd,nbas,ncal,ncnv,ncon,nflw,ninl,nld,nmat,
-       pass_2,
+       procinfo,pass_2,
        cgbase,cgutils,tgobj,hlcgobj,
        cpubase,
        llvmbase,llvmfeatures,aasmllvm,aasmllvmmetadata;
@@ -91,6 +91,12 @@ implementation
 
      function tllvminlinenode.first_get_frame: tnode;
        begin
+         { the frame has to be that of this routine, and has to exist until the
+           routine returns: don't let LLVM inline it or perform tail calls in
+           it. The get_frame of a raise statement does not need this, because
+           the called routine never returns }
+         if not(nf_internal in flags) then
+           include(current_procinfo.procdef.implprocoptions,pio_inline_forbidden);
          result:=ccallnode.createintern('llvm_frameaddress',
            ccallparanode.create(genintconstnode(0),nil));
        end;

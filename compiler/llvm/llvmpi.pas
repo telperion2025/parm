@@ -241,6 +241,15 @@ implementation
 
       class procedure tllvmexceptionstatehandler.handle_reraise(list: TAsmList; const t: texceptiontemps; const entrystate: texceptionstate; const exceptframekind: texceptframekind);
         begin
+          { The landing pad of a try/except with only "on" clauses does not list
+            the classes handled by an enclosing try block of the same routine.
+            The unwinder would then skip that enclosing block for an exception
+            that is not handled here -> also catch everything else, so that it
+            is raised again below, inside the enclosing try block. If there is
+            no such block, not entering this landing pad at all is correct }
+          if (exceptframekind=tek_except) and
+             (fc_catching_exceptions in entrystate.oldflowcontrol) then
+            tllvmprocinfo(current_procinfo).currlandingpad.landingpad_add_clause(la_catch,voidpointertype,nil);
           propagate_exception(list,use_cleanup(exceptframekind));
         end;
 
