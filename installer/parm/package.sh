@@ -40,14 +40,16 @@ step() { # NAME command...
 
 # a source package has the file COMMIT, a clone has .git
 if [ -f "$repo/COMMIT" ]; then
-  cp -R "$repo/." "$clean/"
+  cp -Rp "$repo/." "$clean/"
 else
   commit=$(git -C "$repo" rev-parse "${3:-HEAD}")
   git -C "$repo" archive "$commit" | tar -x -C "$clean"
   echo "$commit" > "$clean/COMMIT"
 fi
 commit=$(cat "$clean/COMMIT")
-cp -R "$clean" "$src"
+# -p, because the compiler compares the dates of source files: with new dates it
+# takes its own cgbase.pas for the source of the macOS unit CGBase
+cp -Rp "$clean" "$src"
 version=$(cat "$src/installer/parm/VERSION")
 name=parm-$version-$target
 files=$src/installer/parm
@@ -103,7 +105,7 @@ cp "$files/parm-setup" "$root/bin/"
 cp -R "$base/lib/fpc/$fpc/units" "$root/lib/fpc/$fpc/"
 cp "$files/fpc.cfg" "$files/parm-user.cfg" "$root/etc/"
 cp "$work/probe/etc/parm-local.cfg" "$root/etc/"
-cp -R "$clean/rtl" "$clean/packages" "$root/src/"
+cp -Rp "$clean/rtl" "$clean/packages" "$root/src/"
 cp "$files/install.sh" "$root/"
 cp "$files/GUIDE.md" "$root/doc/"
 cp "$src/compiler/COPYING.txt" "$root/doc/COPYING-compiler.txt"
@@ -123,10 +125,17 @@ cat > "$root/parm.json" <<J
 J
 
 echo "$(date +%H:%M:%S) packing"
-tar -C "$stage" -czf "$work/$name.tar.gz" "$name"
+# without the name of the user, and without macOS's extra ._ files
+if [ "$(uname)" = Darwin ]; then
+  export COPYFILE_DISABLE=1
+  owner="--no-xattrs --uid 0 --gid 0 --uname root --gname root"
+else
+  owner="--owner=root:0 --group=root:0"
+fi
+tar -C "$stage" $owner -czf "$work/$name.tar.gz" "$name"
 # the licences ask for the complete source next to a package that is shared
 mv "$clean" "$stage/parm-$version-source"
-tar -C "$stage" -czf "$work/parm-$version-source.tar.gz" "parm-$version-source"
+tar -C "$stage" $owner -czf "$work/parm-$version-source.tar.gz" "parm-$version-source"
 cd "$work"
 { shasum -a 256 "$name.tar.gz" "parm-$version-source.tar.gz" 2>/dev/null ||
   sha256sum "$name.tar.gz" "parm-$version-source.tar.gz"; } | tee SHA256SUMS
