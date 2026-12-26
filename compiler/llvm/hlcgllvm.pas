@@ -1747,7 +1747,9 @@ implementation
       llvmfielddef: tdef;
       llvmfield: tllvmshadowsymtableentry;
       newbase: tregister;
-      implicitpointer: boolean;
+      implicitpointer,
+      inbounds: boolean;
+      gep: taillvm;
     begin
       implicitpointer:=is_implicit_pointer_object_type(recdef);
       (*
@@ -1795,8 +1797,17 @@ implementation
         subscriptdef:=cpointerdef.getreusable(currentstructdef);
       { load the address of that shadow field }
       newbase:=getaddressregister(list,cpointerdef.getreusable(llvmfield.def));
+      { "inbounds" lets LLVM conclude that different fields of different array
+        elements don't overlap. Don't add it for absolute addresses, because of
+        ptruint(@precord(nil)^.field) }
+      inbounds:=
+        assigned(recref.symbol) or
+        (recref.base<>NR_NO) or
+        (recref.index<>NR_NO);
       recref:=make_simple_ref(list,recref,recdef);
-      list.concat(taillvm.getelementptr_reg_size_ref_size_const(newbase,subscriptdef,recref,s32inttype,field.llvmfieldnr,true));
+      gep:=taillvm.getelementptr_reg_size_ref_size_const(newbase,subscriptdef,recref,s32inttype,field.llvmfieldnr,true);
+      gep.inbounds:=inbounds;
+      list.concat(gep);
       reference_reset_base(recref,subscriptdef,newbase,field.offsetfromllvmfield,recref.temppos,newalignment(recref.alignment,llvmfield.fieldoffset+field.offsetfromllvmfield),recref.volatility);
       { in case of an 80 bits extended type, typecast from an array of 10
         bytes (used because otherwise llvm will allocate the ABI-defined

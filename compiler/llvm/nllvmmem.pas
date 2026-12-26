@@ -44,6 +44,7 @@ interface
        private
         constarrayoffset: aint;
         arraytopointerconverted: boolean;
+        function index_is_inbounds: boolean;
        protected
         procedure rangecheck_array; override;
        public
@@ -103,6 +104,27 @@ implementation
 
   { tllvmvecnode }
 
+  { Whether the address of the indexed element can be marked as "inbounds". This
+    lets LLVM conclude that the address calculation doesn't overflow, and hence
+    that e.g. a[i].x and a[j].y never overlap. This only requires that the
+    address lies in the same memory block as the array, so indexing past the
+    declared upper bound of an array[0..0] remains valid.
+
+    Excluded are
+      * indexed pointers, because a pointer can point outside the memory block
+        as long as the indexed result lies inside it
+      * absolute addresses, because of ptruint(@parray(nil)^[index]) }
+  function tllvmvecnode.index_is_inbounds: boolean;
+    begin
+      result:=
+        ((left.resultdef.typ<>arraydef) or
+         not(ado_isconvertedpointer in tarraydef(left.resultdef).arrayoptions)) and
+        (assigned(location.reference.symbol) or
+         (location.reference.base<>NR_NO) or
+         (location.reference.index<>NR_NO));
+    end;
+
+
   procedure tllvmvecnode.rangecheck_array;
     var
       href: treference;
@@ -155,7 +177,9 @@ implementation
       hreg: tregister;
       arrptrelementdef: tdef;
       packedloadsize: aint;
-      indirect: boolean;
+      indirect,
+      inbounds: boolean;
+      gep: taillvm;
 
     procedure getarrelementptrdef;
       begin
@@ -198,13 +222,16 @@ implementation
              -> convert it into a pointer to an element inside this array }
           getarrelementptrdef;
           hreg:=hlcg.getaddressregister(current_asmdata.CurrAsmList,arrptrelementdef);
+          inbounds:=index_is_inbounds;
           locref^:=thlcgllvm(hlcg).make_simple_ref(current_asmdata.CurrAsmList,location.reference,left.resultdef);
           if indirect then
-            current_asmdata.CurrAsmList.Concat(taillvm.getelementptr_reg_size_ref_size_const(hreg,cpointerdef.getreusable(left.resultdef),
-              locref^,ptruinttype,constarrayoffset,true))
+            gep:=taillvm.getelementptr_reg_size_ref_size_const(hreg,cpointerdef.getreusable(left.resultdef),
+              locref^,ptruinttype,constarrayoffset,true)
           else
-            current_asmdata.CurrAsmList.Concat(taillvm.getelementptr_reg_size_ref_size_const(hreg,left.resultdef,
-              locref^,ptruinttype,constarrayoffset,false));
+            gep:=taillvm.getelementptr_reg_size_ref_size_const(hreg,left.resultdef,
+              locref^,ptruinttype,constarrayoffset,false);
+          gep.inbounds:=inbounds;
+          current_asmdata.CurrAsmList.Concat(gep);
           reference_reset_base(locref^,hreg,0,locref^.temppos,locref^.alignment,locref^.volatility);
         end;
 
@@ -239,6 +266,8 @@ implementation
   procedure tllvmvecnode.update_reference_reg_mul(maybe_const_reg: tregister; regsize: tdef; l: aint);
     var
       hreg: tregister;
+      inbounds: boolean;
+      gep: taillvm;
     begin
       if l<>resultdef.size then
         internalerror(2013102602);
@@ -250,20 +279,23 @@ implementation
           constarrayoffset:=0;
         end;
       hreg:=hlcg.getaddressregister(current_asmdata.CurrAsmList,cpointerdef.getreusable(resultdef));
+      inbounds:=index_is_inbounds;
       location.reference:=thlcgllvm(hlcg).make_simple_ref(current_asmdata.CurrAsmList,location.reference,left.resultdef);
       if not is_dynamicstring(left.resultdef) and
          not is_dynamic_array(left.resultdef) then
         begin
           { get address of indexed array element and convert pointer to array into
             pointer to the elementdef in the process }
-          current_asmdata.CurrAsmList.Concat(taillvm.getelementptr_reg_size_ref_size_reg(hreg,cpointerdef.getreusable(left.resultdef),
-            location.reference,ptruinttype,maybe_const_reg,true));
+          gep:=taillvm.getelementptr_reg_size_ref_size_reg(hreg,cpointerdef.getreusable(left.resultdef),
+            location.reference,ptruinttype,maybe_const_reg,true);
           arraytopointerconverted:=true;
         end
       else
         { the array is already a pointer -> just index }
-        current_asmdata.CurrAsmList.Concat(taillvm.getelementptr_reg_size_ref_size_reg(hreg,left.resultdef,
-          location.reference,ptruinttype,maybe_const_reg,false));
+        gep:=taillvm.getelementptr_reg_size_ref_size_reg(hreg,left.resultdef,
+          location.reference,ptruinttype,maybe_const_reg,false);
+      gep.inbounds:=inbounds;
+      current_asmdata.CurrAsmList.Concat(gep);
       reference_reset_base(location.reference,hreg,0,location.reference.temppos,location.reference.alignment,location.reference.volatility);
       location.reference.alignment:=newalignment(location.reference.alignment,l);
     end;
