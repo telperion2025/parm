@@ -886,7 +886,11 @@ end;
 function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndex(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
 begin
-  if (SizeOf(TKey) = SizeOf(UInt32)) and FPlainKeys then
+  if (GetTypeKind(TKey) = tkAString) and FPlainKeys then
+    AHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PAnsiString(@AKey)^))
+  else if (GetTypeKind(TKey) = tkUString) and FPlainKeys then
+    AHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PUnicodeString(@AKey)^) * SizeOf(UnicodeChar))
+  else if (SizeOf(TKey) = SizeOf(UInt32)) and FPlainKeys then
     AHash := xxHash32Of(PUInt32(@AKey)^)
   else if (SizeOf(TKey) = SizeOf(UInt64)) and FPlainKeys then
     AHash := xxHash32Of(PUInt64(@AKey)^)
@@ -925,7 +929,17 @@ begin
       // Same position?
       if Hash = LHash then
       begin
-        if (SizeOf(TKey) = SizeOf(UInt32)) and LPlainKeys then
+        if (GetTypeKind(TKey) = tkAString) and LPlainKeys then
+        begin
+          if PAnsiString(@AKey)^ = PAnsiString(@Pair.Key)^ then
+            Exit;
+        end
+        else if (GetTypeKind(TKey) = tkUString) and LPlainKeys then
+        begin
+          if PUnicodeString(@AKey)^ = PUnicodeString(@Pair.Key)^ then
+            Exit;
+        end
+        else if (SizeOf(TKey) = SizeOf(UInt32)) and LPlainKeys then
         begin
           if PUInt32(@AKey)^ = PUInt32(@Pair.Key)^ then
             Exit;

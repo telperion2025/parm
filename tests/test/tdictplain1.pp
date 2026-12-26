@@ -1,4 +1,4 @@
-{ dictionaries with integer or pointer keys hash and compare them without calling the comparer }
+{ dictionaries with integer, pointer or string keys hash and compare them without calling the comparer }
 program tdictplain1;
 {$mode objfpc}{$H+}
 uses sysutils, generics.collections, generics.defaults, generics.hashes;
@@ -47,6 +47,35 @@ begin
   d.Free;
 end;
 
+procedure texts;
+var
+  d: specialize TDictionary<string, LongInt>;
+  u: specialize TDictionary<UnicodeString, LongInt>;
+  i, v: LongInt; s: string;
+begin
+  d := specialize TDictionary<string, LongInt>.Create;
+  u := specialize TDictionary<UnicodeString, LongInt>.Create;
+  s := '';
+  for i := 0 to 3000 do
+  begin
+    { also the empty string, and many lengths }
+    if i mod 50 = 0 then s := '' else s := s + Chr(32 + i mod 90);
+    d.AddOrSetValue(s, i);
+    u.AddOrSetValue(UnicodeString(s), i);
+  end;
+  s := '';
+  for i := 0 to 3000 do
+  begin
+    if i mod 50 = 0 then s := '' else s := s + Chr(32 + i mod 90);
+    check(d.TryGetValue(s, v) and (v >= i), 'string');
+    check(u.TryGetValue(UnicodeString(s), v) and (v >= i), 'UnicodeString');
+    check(not d.ContainsKey(s + '?!'), 'no string');
+    check(not u.ContainsKey(UnicodeString(s) + '?!'), 'no UnicodeString');
+  end;
+  d.Free;
+  u.Free;
+end;
+
 var i: LongInt; a: LongWord; b: QWord; o: specialize TDictionary<LongWord, LongInt>;
 begin
   for i := 1 to 20000 do
@@ -61,6 +90,7 @@ begin
   specialize TCheck<Int64>.run('Int64');
   specialize TCheck<QWord>.run('QWord');
   specialize TCheck<Pointer>.run('Pointer');
+  texts;
   o := specialize TDictionary<LongWord, LongInt>.Create(TOdd.Create);
   o.Add(12, 1);
   check(o.ContainsKey(17) and not o.ContainsKey(21), 'own comparer');

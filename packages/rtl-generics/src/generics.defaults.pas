@@ -1095,8 +1095,9 @@ function _LookupVtableInfoEx(AGInterface: TDefaultGenericInterface; ATypeInfo: P
   AFactory: THashFactoryClass): Pointer;
 function _LookupRecordComparer(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
   AFactory: THashFactoryClass): Pointer;
-{ Whether AComparer (an IEqualityComparer<T>) does for the integers or pointers of this type exactly what
-  comparing them with = and hashing them with xxHash32Of does, so that a collection can do that itself. }
+{ Whether AComparer (an IEqualityComparer<T>) does for values of this type exactly what comparing them with =
+  and hashing them with xxHash32 does, so that a collection can do that itself. The type can be an integer or
+  pointer type of 4 or 8 bytes, AnsiString or UnicodeString. }
 function _ComparesPlainValues(AComparer: Pointer; ATypeInfo: PTypeInfo; ASize: SizeInt): Boolean;
 
 type
@@ -3625,7 +3626,7 @@ end;
 function _ComparesPlainValues(AComparer: Pointer; ATypeInfo: PTypeInfo; ASize: SizeInt): Boolean;
 begin
   Result := Assigned(ATypeInfo)
-    and (ATypeInfo^.Kind in [tkInteger, tkInt64, tkQWord, tkPointer])
+    and (ATypeInfo^.Kind in [tkInteger, tkInt64, tkQWord, tkPointer, tkAString, tkUString])
     and ((ASize = SizeOf(UInt32)) or (ASize = SizeOf(UInt64)))
     and ((CodePointer(@mORMotHasher) = CodePointer(@xxHash32Pascal))
       or (CodePointer(@mORMotHasher) = CodePointer(@xxHash32)))
