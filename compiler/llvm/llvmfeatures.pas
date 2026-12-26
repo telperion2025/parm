@@ -51,7 +51,7 @@ function llvm_constrained_si64tofp_support: boolean;
 
 function llvm_default_fpenv: boolean;
   begin
-    result:=[cs_opt_fastmath,cs_opt_relaxfp]*current_settings.optimizerswitches<>[];
+    result:=default_fpenv_assumed;
   end;
 
 

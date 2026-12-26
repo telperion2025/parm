@@ -777,6 +777,10 @@ Const
 {$ifdef ARM}
     function is_double_hilo_swapped: boolean;{$ifdef USEINLINE}inline;{$endif}
 {$endif ARM}
+    { whether floating point code can assume round to nearest and no trapping
+      exceptions. RELAXFP, which LLVM targets enable by default from -O2, gives
+      way to an explicit request to check for exceptions (-CE). FASTMATH doesn't. }
+    function default_fpenv_assumed: boolean;
     function floating_point_range_check_error : boolean;
     function use_dotted_functions: boolean;
     { returns the highest ordinal value allowed as set element in the current mode }
@@ -1684,6 +1688,15 @@ implementation
 {$endif FPC_DOUBLE_HILO_SWAPPED}
       end;
 {$endif ARM}
+
+
+    function default_fpenv_assumed: boolean;
+      begin
+        result:=
+          (cs_opt_fastmath in current_settings.optimizerswitches) or
+          ((cs_opt_relaxfp in current_settings.optimizerswitches) and
+           not(cs_check_fpu_exceptions in current_settings.localswitches));
+      end;
 
 
     function floating_point_range_check_error : boolean;
