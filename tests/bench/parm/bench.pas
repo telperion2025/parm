@@ -1,4 +1,4 @@
-{$mode delphi}{$H+}{$ifndef CHECKS}{$R-}{$endif}{$Q-}{$POINTERMATH ON}{$MINFLOATTYPE 64}{$ifndef delphidefault}{$EXCESSPRECISION OFF}{$endif}
+{$mode delphi}{$H+}{$ifndef CHECKS}{$R-}{$endif}{$Q-}{$POINTERMATH ON}{$MINFPCONSTPREC 64}{$ifndef delphidefault}{$EXCESSPRECISION OFF}{$endif}
 { Same algorithms as bench.cpp.  usage: bench <name> <n> }
 program bench;
 uses {$ifdef usecmem}cmem,{$endif} SysUtils, unixtype, {$ifdef linux}linux,{$endif} Generics.Collections;

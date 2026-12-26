@@ -2,7 +2,7 @@
 { guarded divisions must not cause floating point exceptions, even if the code
   generator executes them speculatively }
 {$mode objfpc}
-{$MINFLOATTYPE 32}
+{$MINFPCONSTPREC 32}
 const
   n = 1024;
 type

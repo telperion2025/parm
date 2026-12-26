@@ -1,4 +1,4 @@
-{$mode objfpc}{$MINFLOATTYPE 64}{$EXCESSPRECISION OFF}
+{$mode objfpc}{$MINFPCONSTPREC 64}{$EXCESSPRECISION OFF}
 { usage: dynarr. Times loops over dynamic arrays; compile with -Cr for range checks }
 uses unixtype{$ifdef linux},linux{$endif};
 {$ifdef darwin}
