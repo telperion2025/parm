@@ -57,7 +57,7 @@ type
     FKeys: TEnumerable<TKey>;
     FValues: TEnumerable<TValue>;
     FMaxLoadFactor: single;
-    // the keys are integers or pointers that are hashed and compared without FEqualityComparer
+    // the keys are integers, pointers or strings that are hashed and compared without FEqualityComparer
     FPlainKeys: Boolean;
   protected
     procedure SetCapacity(ACapacity: SizeInt); virtual; abstract;
