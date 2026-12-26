@@ -1271,17 +1271,19 @@ const
               begin
                 if lt=realconstn then
                   begin
-                    if (trealconstnode(left).value_real=0) and (nodetype in [addn,muln,subn,slashn]) then
+                    { without fast math, these are wrong in case right is
+                        +0.0: (+0.0)-(+0.0)=+0.0 and not -0.0, or
+                        -0.0: (+0.0)+(-0.0)=+0.0 and not -0.0, or
+                        negative: (+0.0)*(-1.0)=-0.0 and not +0.0, or
+                        zero, infinity or NaN: the result can be a NaN }
+                    if (trealconstnode(left).value_real=0) and (nodetype in [addn,muln,subn,slashn]) and
+                       (cs_opt_fastmath in current_settings.optimizerswitches) then
                       begin
                         case nodetype of
                           addn:
                             begin
-                              { -0.0+(+0.0)=+0.0 so we cannot carry out this optimization if no fastmath is passed }
-                              if not(cs_opt_fastmath in current_settings.optimizerswitches) then
-                                begin
-                                  result:=PruneKeepRight();
-                                  exit;
-                                end;
+                              result:=PruneKeepRight();
+                              exit;
                             end;
                           slashn,
                           muln:
@@ -1316,7 +1318,11 @@ const
                   end
                 else if rt=realconstn then
                   begin
-                    if (trealconstnode(right).value_real=0) and (nodetype in [addn,muln,subn]) then
+                    { left-(+0.0) is always left, for the other ones see above }
+                    if (trealconstnode(right).value_real=0) and (nodetype in [addn,muln,subn]) and
+                       ((cs_opt_fastmath in current_settings.optimizerswitches) or
+                        ((nodetype=subn) and
+                         not tdoublerec(double(trealconstnode(right).value_real)).sign)) then
                       begin
                         case nodetype of
                           subn,
