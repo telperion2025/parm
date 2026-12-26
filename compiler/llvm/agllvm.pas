@@ -1003,7 +1003,10 @@ implementation
             assembler block) }
           if not is_definition then
             begin
-              writer.AsmWrite(' external');
+              if bind<>AB_WEAK_EXTERNAL then
+                writer.AsmWrite(' external')
+              else
+                writer.AsmWrite(' extern_weak');
               exit;
             end;
           case bind of
@@ -1024,6 +1027,24 @@ implementation
              else
                internalerror(2014020104);
            end;
+        end;
+
+
+      { the command line parameters for clang regarding the frame pointer only
+        influence the compilation of C code, in LLVM IR it is an attribute }
+      procedure WriteFramePointerFlag(pd: tprocdef);
+        begin
+          if po_assembler in pd.procoptions then
+            exit;
+          if not(cs_opt_stackframe in current_settings.optimizerswitches) then
+            writer.AsmWrite(' "frame-pointer"="all"')
+{$ifdef aarch64}
+          { backtraces follow the chain of frame pointers, and the ABI of the
+            Apple platforms requires it. This is also what clang does }
+          else
+            writer.AsmWrite(' "frame-pointer"="non-leaf"')
+{$endif aarch64}
+          ;
         end;
 
 
@@ -1385,6 +1406,8 @@ implementation
                   if not(ldf_definition in taillvmdecl(hp).flags) then
                     begin
                       writer.AsmWrite('declare');
+                      if taillvmdecl(hp).namesym.bind=AB_WEAK_EXTERNAL then
+                        writer.AsmWrite(' extern_weak');
                       writer.AsmWrite(llvmencodeproctype(tprocdef(taillvmdecl(hp).def), taillvmdecl(hp).namesym.name, lpd_decl));
                       WriteFunctionFlags(tprocdef(taillvmdecl(hp).def));
                       writer.AsmLn;
@@ -1397,6 +1420,7 @@ implementation
                       WriteLinkageVibilityFlags(taillvmdecl(hp).namesym.bind, true);
                       writer.AsmWrite(llvmencodeproctype(tprocdef(taillvmdecl(hp).def), '', lpd_def));
                       WriteFunctionFlags(tprocdef(taillvmdecl(hp).def));
+                      WriteFramePointerFlag(tprocdef(taillvmdecl(hp).def));
                       if assigned(tprocdef(taillvmdecl(hp).def).personality) then
                         begin
                           if not(llvmflag_opaque_ptr in llvmversion_properties[current_settings.llvmversion]) then
@@ -1738,6 +1762,11 @@ implementation
           optstr:=optstr+' -fno-omit-frame-pointer'
         else
           optstr:=optstr+' -fomit-frame-pointer';
+        { index of the addresses in the debug information, which speeds up
+          finding line numbers for backtraces (dsymutil always creates it) }
+        if (cs_debuginfo in current_settings.moduleswitches) and
+           not(target_info.system in systems_darwin) then
+          optstr:=optstr+' -mllvm -generate-arange-section';
         { fast math }
         if cs_opt_fastmath in current_settings.optimizerswitches then
           optstr:=optstr+' -ffast-math';

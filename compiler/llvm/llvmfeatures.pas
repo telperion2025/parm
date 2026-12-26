@@ -43,6 +43,8 @@ function llvm_constrained_si64tofp_support: boolean;
 {$if defined(i386) or defined(x86_64)}
     { LLVM has a custom implementation for these platforms }
     result:=true;
+{$elseif defined(aarch64)}
+    result:=current_settings.llvmversion>=llvmver_14_0;
 {$else}
     result:=llvmflag_generic_constrained_si64tofp in llvmversion_properties[current_settings.llvmversion];
 {$endif}

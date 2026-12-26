@@ -69,6 +69,10 @@ unit cgexcept;
         class procedure free_exception(list: TAsmList; const t: texceptiontemps; const s: texceptionstate; a: aint; endexceptlabel: tasmlabel; onlyfree:boolean); virtual;
         class procedure handle_nested_exception(list:TAsmList;var t:texceptiontemps;var entrystate: texceptionstate); virtual;
         class procedure handle_reraise(list:TAsmList;const t:texceptiontemps;const entrystate: texceptionstate; const exceptframekind: texceptframekind); virtual;
+        { start and end of the code of a finally block that is executed because of
+          an exception }
+        class procedure begin_finally(list: TAsmList; out state: texceptionstate); virtual;
+        class procedure end_finally(list: TAsmList; var state: texceptionstate); virtual;
         { start of an "on" (catch) block }
         class procedure begin_catch(list: TAsmList; excepttype: tobjectdef; nextonlabel: tasmlabel; out exceptlocdef: tdef; out exceptlocreg: tregister); virtual;
         { end of an "on" (catch) block }
@@ -278,6 +282,17 @@ unit cgexcept;
     class procedure tcgexceptionstatehandler.handle_reraise(list: TAsmList; const t: texceptiontemps; const entrystate: texceptionstate; const exceptframekind: texceptframekind);
       begin
         hlcg.g_call_system_proc(list,'fpc_reraise',[],nil).resetiftemp;
+      end;
+
+
+    class procedure tcgexceptionstatehandler.begin_finally(list: TAsmList; out state: texceptionstate);
+      begin
+        state:=Default(texceptionstate);
+      end;
+
+
+    class procedure tcgexceptionstatehandler.end_finally(list: TAsmList; var state: texceptionstate);
+      begin
       end;
 
 

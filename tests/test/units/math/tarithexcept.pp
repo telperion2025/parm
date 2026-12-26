@@ -1,3 +1,4 @@
+{ %OPT=-OoNORELAXFP }
 { Delphi TArithmeticException names, GetExceptions, SetExceptions, RaiseExceptions and ClearExceptions with flags, issue #34144 }
 program tarithexcept;
 

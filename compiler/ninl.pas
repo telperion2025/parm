@@ -503,6 +503,12 @@ implementation
             work if make_mangledname() would somehow return a name that already
             starts with '$' }
           defaultname:='$_'+make_mangledname('zero',def.owner,def.typesym.Name);
+{$ifdef symansistr}
+          { otherwise the symbol won't be found again, because searches only use
+            the first maxidlen characters }
+          if length(defaultname)>maxidlen then
+            setlength(defaultname,maxidlen);
+{$endif symansistr}
           { can't hardcode the position of the '$', e.g. on darwin an underscore
             is added }
           hashedid.id:=copy(defaultname,2,255);

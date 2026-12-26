@@ -62,7 +62,12 @@ begin
   UnicodeString(TVarData(Result).vustring) := aText;
 end;
 
-{ In a routine of its own, so that no temporary of the caller keeps a reference }
+{ In routines of their own, so that no temporary of the caller keeps a reference }
+procedure SetAStr(var aDest: Variant; const aText: AnsiString);
+begin
+  aDest := aText;
+end;
+
 procedure SetUStr(var aDest: Variant; const aText: UnicodeString);
 begin
   aDest := UStr(aText);
@@ -139,7 +144,7 @@ begin
   { the string the destination held is released, an ansistring and a unicodestring }
   lOld := StringOfChar('x', 1000);
   lRefs := StringRefCount(lOld);
-  lDest := lOld;
+  SetAStr(lDest, lOld);
   VarCast(lDest, 5, varUString);
   if StringRefCount(lOld) <> lRefs then
     Fail('the string in the destination was not released');

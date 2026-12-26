@@ -915,7 +915,9 @@ implementation
          oldContinueLabel,
          oldBreakLabel,
          finallyNoExceptionLabel: tasmlabel;
-         finallyexceptionstate: tcgexceptionstatehandler.texceptionstate;
+         finallyexceptionstate,
+         finallycodestate: tcgexceptionstatehandler.texceptionstate;
+         guardfinally: boolean;
          excepttemps : tcgexceptionstatehandler.texceptiontemps;
          reasonreg : tregister;
          exceptframekind: tcgexceptionstatehandler.texceptframekind;
@@ -1029,7 +1031,17 @@ implementation
            flags regarding break/contrinue/etc. because we have to give an
            error in case one of those is used in the finally-code }
          flowcontrol:=finallyexceptionstate.oldflowcontrol*[fc_inflowcontrol,fc_catching_exceptions];
+         { if the finally code is only executed in case of an exception (see
+           above), another exception raised by it replaces the original one }
+         guardfinally:=
+           assigned(third) and
+           not implicitframe and
+           not has_no_code(right);
+         if guardfinally then
+           cexceptionstatehandler.begin_finally(current_asmdata.CurrAsmList,finallycodestate);
          secondpass(right);
+         if guardfinally then
+           cexceptionstatehandler.end_finally(current_asmdata.CurrAsmList,finallycodestate);
          { goto is allowed if it stays inside the finally block,
            this is checked using the exception block number }
          if (flowcontrol-[fc_gotolabel])<>(finallyexceptionstate.oldflowcontrol*[fc_inflowcontrol,fc_catching_exceptions]) then

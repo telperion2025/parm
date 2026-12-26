@@ -7,7 +7,7 @@ program tw40471;
 const
   LineTargetBegin = 24;
   LineCall = 25;
-  LineLabel = 27;
+  LineLabel = {$ifdef cpullvm} 26 { the label itself } {$else} 27 {$endif};
 
 var
   RetAddr, LabelAddr: CodePointer;

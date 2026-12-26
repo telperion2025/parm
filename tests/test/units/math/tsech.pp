@@ -1,3 +1,4 @@
+{ %OPT=-OoNORELAXFP }
 { SecH and CscH for 0, tiny, moderate, huge and special arguments, issue #41909 }
 program tsech;
 

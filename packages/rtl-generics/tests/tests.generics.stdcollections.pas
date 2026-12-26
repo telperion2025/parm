@@ -1286,7 +1286,8 @@ begin
     AssertEquals('References after DeleteRange', lOwn+1, StringRefCount(lText));
     AssertEquals('Count after DeleteRange', 3, lStrings.Count);
     AssertEquals('Item 0', 'first', lStrings[0]);
-    AssertEquals('Item 1', lText, lStrings[1]);
+    // Reading the item would keep a reference to it in a temporary.
+    AssertEquals('Item 1', 1, lStrings.IndexOf(lText));
     AssertEquals('Item 2', 'last', lStrings[2]);
     Start;
     lStrings.Clear;

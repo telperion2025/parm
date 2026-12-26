@@ -741,19 +741,24 @@ implementation
       llvmretdef,
       hlretdef: tdef;
       res: tregister;
+      asmsym: tasmsymbol;
       nextinslab,
       exceptlab: TAsmLabel;
     begin
       a_call_common(list,pd,paras,forceresdef,res,hlretdef,llvmretdef,callparas);
+      if not weak then
+        asmsym:=current_asmdata.RefAsmSymbol(s,AT_FUNCTION)
+      else
+        asmsym:=current_asmdata.WeakRefAsmSymbol(s,AT_FUNCTION);
       if not(fc_catching_exceptions in flowcontrol) or
          { no invoke for intrinsics }
          (copy(s,1,5)='llvm.') then
-        list.concat(taillvm.call_size_name_paras(get_call_pd(pd),pd.proccalloption,res,llvmretdef,current_asmdata.RefAsmSymbol(s,AT_FUNCTION),callparas))
+        list.concat(taillvm.call_size_name_paras(get_call_pd(pd),pd.proccalloption,res,llvmretdef,asmsym,callparas))
       else
         begin
           current_asmdata.getjumplabel(nextinslab);
           exceptlab:=tllvmprocinfo(current_procinfo).CurrExceptLabel;
-          list.concat(taillvm.invoke_size_name_paras_retlab_exceptlab(get_call_pd(pd),pd.proccalloption,res,llvmretdef,current_asmdata.RefAsmSymbol(s,AT_FUNCTION),callparas,nextinslab,exceptlab));
+          list.concat(taillvm.invoke_size_name_paras_retlab_exceptlab(get_call_pd(pd),pd.proccalloption,res,llvmretdef,asmsym,callparas,nextinslab,exceptlab));
           a_label(list,nextinslab);
         end;
       result:=get_call_result_cgpara(pd,forceresdef);
@@ -799,6 +804,21 @@ implementation
     end;
 
 
+  { LLVM assumes that a store never traps, and removes stores that it knows to
+    trap (e.g. because they write to constant data). If a try block of this
+    routine can catch the exception, prevent this by making the store volatile.
+    Not in loops, because volatile stores cannot be vectorized. }
+  procedure keep_trapping_store(const ref: treference; var sref: treference);
+    begin
+      if (fc_catching_exceptions in flowcontrol) and
+         not assigned(current_procinfo.CurrBreakLabel) and
+         ((ref.base=NR_NO) or
+          (getregtype(ref.base)<>R_TEMPREGISTER)) and
+         (sref.base<>NR_NO) then
+        include(sref.volatility,vol_write);
+    end;
+
+
   procedure thlcgllvm.a_load_const_ref(list: TAsmList; tosize: tdef; a: tcgint; const ref: treference);
     var
       sref: treference;
@@ -809,6 +829,7 @@ implementation
          is_64bit(tosize) then
         begin
           sref:=make_simple_ref(list,ref,tosize);
+          keep_trapping_store(ref,sref);
           list.concat(taillvm.op_size_const_size_ref(la_store,tosize,a,cpointerdef.getreusable(tosize),sref))
         end
       else
@@ -899,6 +920,7 @@ implementation
           hreg:=getregisterfordef(list,tosize);
           a_load_reg_reg(list,fromsize,tosize,register,hreg);
         end;
+      keep_trapping_store(ref,sref);
       list.concat(taillvm.op_size_reg_size_ref(la_store,tosize,hreg,cpointerdef.getreusable(tosize),sref));
     end;
 
@@ -2111,20 +2133,25 @@ implementation
 
   procedure thlcgllvm.gen_stack_check_size_para(list: TAsmList);
     begin
-      { this is implemented in a very hackish way, whereby first the call
-        to fpc_stackcheck() is emitted, then the prolog is generated and
-        registers are allocated, and finally the code to load the parameter
-        is inserted before the call to fpc_stackcheck(). Since parameters are
-        explicitly passed to call instructions for llvm, that does not work
-        here. It could be solved by patching the call instruction later, but
-        that's a lot of engineering for functionality that's only marginally
-        useful at best. }
+      { the size of the stack frame is not known here: it is up to LLVM, see
+        thlcgllvm.gen_stack_check_call() }
     end;
 
 
   procedure thlcgllvm.gen_stack_check_call(list: TAsmList);
+    var
+      sizepara: tcgpara;
+      pd: tprocdef;
     begin
-      { see explanation in thlcgllvm.gen_stack_check_size_para() }
+      { fpc_stackcheck() does not use its parameter when the stack pointer has
+        already been decreased when it gets called, which is the case here
+        -> pass 0 }
+      pd:=search_system_proc('fpc_stackcheck');
+      sizepara.init;
+      paramanager.getcgtempparaloc(list,pd,1,sizepara);
+      a_load_const_cgpara(list,sizepara.def,0,sizepara);
+      g_call_system_proc(list,pd,[@sizepara],nil).resetiftemp;
+      sizepara.done;
     end;
 
 

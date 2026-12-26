@@ -54,6 +54,9 @@ unit tgllvm;
       { ttgllvm }
 
       ttgllvm = class(ttgobj)
+       private
+        { total size of all temps, as every temp gets its own stack slot }
+        ftotalsize: int64;
        protected
         procedure alloctemp(list: TAsmList; size: asizeint; alignment: shortint; temptype: ttemptype; def: tdef; fini: boolean; out ref: treference); override;
         procedure gethltempintern(list: TAsmList; def: tdef; alignment: shortint; forcesize: asizeint; temptype: ttemptype; out ref: treference);
@@ -95,6 +98,15 @@ implementation
         reg: tregister;
         oldfileinfo: tfileposinfo;
       begin
+        { lasttemp only counts the temps }
+        if (size>MaxLocalsSize) or
+           (ftotalsize+size>MaxLocalsSize) then
+          begin
+            CGMessage(cg_e_localsize_too_big);
+            size:=0;
+          end;
+        inc(ftotalsize,size);
+
         reg:=cg.gettempregister(list);
         new(tl);
 

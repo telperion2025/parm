@@ -1,3 +1,4 @@
+{ %OPT=-OoNORELAXFP }
 program tw42190;
 
 {$mode objfpc}
