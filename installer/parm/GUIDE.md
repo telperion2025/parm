@@ -40,6 +40,8 @@ parm -O3 hello.pas
 | Debugging in lldb | `-gw -O-` |
 | Range checks in a fast program | `-O3 -Cr` |
 
+With `-dDEBUG` you get a folder such as `hello.dSYM` next to the program. Keep them together, because error reports take their line numbers from it. With `-gw`, keep the `.o` files, which hold the information for lldb.
+
 To use an option for all your programs, put it in `~/.parm/etc/parm-user.cfg`, one per line.
 
 ## Floating point
@@ -55,6 +57,8 @@ Build a program and its own units with the same setting.
 
 - **The SDK, clang or the linker isn't found, or Xcode was installed, updated or removed:** run `~/.parm/bin/parm-setup`. It finds the tools again and compiles a test program.
 - **"Can't find unit system":** look for a file `~/.fpc.cfg` from another Free Pascal. It is read instead of PARM's settings, so rename it.
+- **The linker warns "no platform load command found" for a file ending in `.or`:** that is a program's resources. The warning is harmless.
+- **`windres` isn't found:** PARM can't read `.rc` files on a Mac without that extra program. Use a `.res` file.
 - **A unit was compiled by another version:** delete the `.ppu` and `.o` files that Free Pascal made in your project, and compile again.
 
 ## Licences

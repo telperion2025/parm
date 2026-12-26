@@ -49,6 +49,23 @@ sh "$work/probe/bin/parm-setup"
 llvm=$(grep '^-Clv' "$work/probe/etc/parm-local.cfg")
 sys=$(grep -v '^#\|^-Clv' "$work/probe/etc/parm-local.cfg" | tr '\n' ' ')
 
+# Free Pascal 3.2.2 can't assemble the vector instructions in the run-time
+# library for ARM64. So there it first builds this version's compiler with its
+# own units, and that compiler starts the cycle.
+first() (
+  units=$(dirname "$boot")/units/$target
+  mkdir -p "$work/first/units" && cp -R "$src/compiler" "$work/first/src" && cd "$work/first/src" &&
+  "$boot" -n "-Fu$units/rtl" $sys -FU../units -FE.. utils/msg2inc.pp &&
+  ../msg2inc msg/errore.msg msg msg &&
+  "$boot" -n "-Fu$units/*" "-Fu$units/rtl" $sys -O2 -Sgic -d$cpu -Fuarmgen \
+    -Fu$cpu -Fi$cpu -Fusystems -Fi. -FU../units -FE.. -o../$ppc pp.pas
+)
+if [ $cpu = aarch64 ]; then
+  rm -rf "$work/first"
+  step first-compiler first
+  boot=$work/first/$ppc
+fi
+
 step compiler make -C "$src/compiler" cycle LLVM=1 FPC="$boot" OPT="-O2 $sys" OPTNEW="$llvm"
 new=$src/compiler/$ppc
 opt="-O2 $llvm $sys"
@@ -56,10 +73,13 @@ step rtl make -C "$src/rtl" clean all FPC="$new" OPT="$opt"
 step packages make -C "$src/packages" all FPC="$new" OPT="$opt" FPMAKEOPT="-T $jobs"
 step tools make -C "$src/compiler/utils" all FPC="$new" OPT="$opt"
 step utils make -C "$src/utils" all FPC="$new" OPT="$opt" FPMAKEOPT="-T $jobs"
+# the run-time library writes its package description with this
+fpcmake=$(ls "$src"/utils/fpcm/bin/*/fpcmake)
 
 root=$stage/$name; base=$work/installed; rm -rf "$base"
 for d in rtl packages compiler/utils utils; do
-  step "install-$(echo $d | tr / -)" make -C "$src/$d" install FPC="$new" OPT="$opt" INSTALL_PREFIX="$base"
+  step "install-$(echo $d | tr / -)" make -C "$src/$d" install FPC="$new" OPT="$opt" \
+    FPCMAKE="$fpcmake" INSTALL_PREFIX="$base"
 done
 fpc=$("$new" -iV)
 mkdir -p "$root/bin" "$root/etc" "$root/lib/fpc/$fpc" "$root/src" "$root/doc"
