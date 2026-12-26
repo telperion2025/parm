@@ -2320,6 +2320,16 @@ const
   log10_limits: array[0 .. 9] of uint32 = (10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 1);
 {$endif need log10 table}
 
+{$ifdef CPU64}
+const
+  { '00', '01', ... '99' }
+  int_str_digit_pairs: array[0..199] of AnsiChar =
+    '00010203040506070809101112131415161718192021222324'+
+    '25262728293031323334353637383940414243444546474849'+
+    '50515253545556575859606162636465666768697071727374'+
+    '75767778798081828384858687888990919293949596979899';
+{$endif CPU64}
+
 {$if not defined(FPC_SYSTEM_HAS_INT_STR_LONGINT)
   or not defined(FPC_SYSTEM_HAS_INT_STR_LONGWORD)}
 function int_str_buf(x:uint32;s:PAnsiChar;ns:sizeint):sizeint;
@@ -2337,6 +2347,18 @@ begin
       result:=ns;
     end;
   sp:=result;
+{$ifdef CPU64}
+  { Two digits per division. }
+  while sp>1 do
+    begin
+      dec(sp,2);
+      x1:=x div 100;
+      x:=(x-x1*100)*2;
+      s[sp]:=int_str_digit_pairs[x];
+      s[sp+1]:=int_str_digit_pairs[x+1];
+      x:=x1;
+    end;
+{$endif CPU64}
   while sp>0 do
     begin
       dec(sp);
@@ -2375,32 +2397,41 @@ end;
 {$endif ndef FPC_SYSTEM_HAS_INT_STR_LONGWORD}
 
 {$ifdef need_int_str_buf_uint64}
-function int_str_buf(x:uint64;s:PAnsiChar;ns:sizeint):sizeint;
-type
-  uint64nonzero = 1 .. High(uint64);
+{ Number of decimal digits of x. }
+function int_str_count(x:uint64):sizeint; {$ifdef SYSTEMINLINE}inline;{$endif}
+begin
+  result:=(19*BsrQWord(x or 1)) shr 6;
+  result:=result+1+ord(x>=log10_limits[result]);
+end;
+
+{ Writes the last count decimal digits of x to s[0] .. s[count-1]. }
+procedure int_str_digits(x:uint64;s:PAnsiChar;count:sizeint);
 var
-  sp : sizeint;
   x1 : uint64;
 {$if sizeof(pointer)<sizeof(uint64)}
   remspe : sizeint;
   rem,rem1 : uint32;
 {$endif}
 begin
-  result:=(19*BsrQWord(x or 1)) shr 6;
-  result:=result+1+ord(x>=log10_limits[result]);
-  if result>ns then
+{$ifdef CPU64}
+  { Two digits per division. }
+  while count>1 do
     begin
-      x:=x div uint64nonzero(log10_limits[result-ns-1]);
-      result:=ns;
+      dec(count,2);
+      x1:=x div 100;
+      x:=(x-x1*100)*2;
+      s[count]:=int_str_digit_pairs[x];
+      s[count+1]:=int_str_digit_pairs[x+1];
+      x:=x1;
     end;
-  sp:=result;
-  while sp>0 do
+{$endif CPU64}
+  while count>0 do
     begin
 {$if sizeof(pointer)<sizeof(uint64)}
       { Avoid 64-bit divisions by working in 1 000 000 000s that fit into uint32. }
       if Hi(x)<>0 then
         begin
-          remspe:=sp-9;
+          remspe:=count-9;
           x1:=x div 1000000000;
           rem:=x-x1*1000000000;
           x:=x1;
@@ -2411,19 +2442,33 @@ begin
           rem:=x;
         end;
       repeat
-        dec(sp);
+        dec(count);
         rem1:=rem div 10;
-        s[sp]:=AnsiChar(rem-(rem1*10)+byte('0'));
+        s[count]:=AnsiChar(rem-(rem1*10)+byte('0'));
         rem:=rem1;
-      until sp=remspe;
+      until count=remspe;
 {$else}
-      dec(sp);
+      dec(count);
       x1:=x div 10;
-      s[sp]:=AnsiChar(x-(x1*10)+byte('0'));
+      s[count]:=AnsiChar(x-(x1*10)+byte('0'));
       x:=x1;
 {$endif}
     end;
 end;
+
+function int_str_buf(x:uint64;s:PAnsiChar;ns:sizeint):sizeint;
+type
+  uint64nonzero = 1 .. High(uint64);
+begin
+  result:=int_str_count(x);
+  if result>ns then
+    begin
+      x:=x div uint64nonzero(log10_limits[result-ns-1]);
+      result:=ns;
+    end;
+  int_str_digits(x,s,result);
+end;
+{$define FPC_HAS_INT_STR_DIGITS_UINT64}
 {$undef need_int_str_buf_uint64}
 {$endif need int_str_buf(uint64)}
 

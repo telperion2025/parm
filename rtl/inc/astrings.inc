@@ -176,6 +176,49 @@ end;
 { alias for internal use }
 Procedure fpc_AnsiStr_Assign (Var S1 : Pointer;S2 : Pointer);[external name 'FPC_ANSISTR_ASSIGN'];
 
+{$ifndef cpujvm}
+{ Same as Move(src^,dst^,len) for blocks that don't overlap, but avoids the call
+  for the short strings that are typically appended. }
+procedure ansistr_copy_short(src,dst: pointer; len: SizeInt); {$ifdef SYSTEMINLINE}inline;{$endif}
+{$if defined(cpux86_64) or defined(cpuaarch64)}
+var
+  q: qword;
+  d: dword;
+{$endif}
+begin
+{$if defined(cpux86_64) or defined(cpuaarch64)}
+  if SizeUInt(len-1)<16 then
+    begin
+      { Copy the first and the last bytes using two loads that may overlap. Load both before storing anything. }
+      if len>=8 then
+        begin
+          q:=unaligned(PQWord(src+len-8)^);
+          unaligned(PQWord(dst)^):=unaligned(PQWord(src)^);
+          unaligned(PQWord(dst+len-8)^):=q;
+        end
+      else if len>=4 then
+        begin
+          d:=unaligned(PDWord(src+len-4)^);
+          unaligned(PDWord(dst)^):=unaligned(PDWord(src)^);
+          unaligned(PDWord(dst+len-4)^):=d;
+        end
+      else
+        begin
+          PByte(dst)^:=PByte(src)^;
+          if len>1 then
+            begin
+              PByte(dst+1)^:=PByte(src+1)^;
+              PByte(dst+len-1)^:=PByte(src+len-1)^;
+            end;
+        end;
+      exit;
+    end;
+{$endif}
+  Move(src^,dst^,len);
+end;
+{$endif cpujvm}
+
+
 {$ifndef FPC_HAS_ANSISTR_CONCAT_COMPLEX}
 {$define FPC_HAS_ANSISTR_CONCAT_COMPLEX}
 { keeps implicit try..finally block out from primary control flow }
@@ -217,6 +260,22 @@ begin
     end;
   S1CP:=PAnsiRec(Pointer(S1)-AnsiFirstOff)^.CodePage;
   S2CP:=PAnsiRec(Pointer(S2)-AnsiFirstOff)^.CodePage;
+  { Shortcut for appending if the memory block still has room, which is common because its size was rounded up. }
+  if (Pointer(DestS)=Pointer(S1)) and
+     (S1CP=DestCP) and ((S2CP=cp) or (S2CP=DestCP)) and
+     (PAnsiRec(Pointer(S1)-AnsiFirstOff)^.Ref=1) then
+    begin
+      NewDestP:=Pointer(S1);
+      S1Len:=PAnsiRec(NewDestP-AnsiFirstOff)^.Len;
+      S2Len:=PAnsiRec(Pointer(S2)-AnsiFirstOff)^.Len;
+      if MemSize(NewDestP-AnsiFirstOff)>=SizeUInt(AnsiFirstOff+1+S1Len+S2Len) then
+        begin
+          ansistr_copy_short(Pointer(S2),NewDestP+S1Len,S2Len);
+          PAnsiChar(NewDestP)[S1Len+S2Len]:=#0;
+          PAnsiRec(NewDestP-AnsiFirstOff)^.Len:=S1Len+S2Len;
+          exit;
+        end;
+    end;
   { Attempt to skip TranslatePlaceholderCPs: codepages are usually already equal to cp or DestCP. }
   if (DestCP<>S1CP) and (cp<>S1CP) or (cp<>S2CP) and (DestCP<>S2CP) then
     begin
@@ -1172,10 +1231,46 @@ begin
   SetCodePage(s,cp,false);
 end;
 
-Procedure fpc_AnsiStr_UInt(v : ValUInt;Len : SizeInt; out S : RawByteString;cp : TSystemCodePage);[Public,Alias : 'FPC_ANSISTR_VALUINT']; compilerproc; inline;
+{$if defined(CPU64) and defined(FPC_HAS_INT_STR_DIGITS_UINT64)}
+{ S:=[-]v. Writes the digits directly into the ansistring instead of converting via a shortstring. }
+procedure ansistr_from_uint64(v: qword; negative: boolean; count: SizeInt; out S: RawByteString; cp: TSystemCodePage);
+var
+  p: pointer;
+begin
+  fpc_ansistr_decr_ref(Pointer(S));
+  p:=GetMem(count+(AnsiFirstOff+1))+AnsiFirstOff;
+  PAnsiRec(p-AnsiFirstOff)^.CodePage:=cp;
+  PAnsiRec(p-AnsiFirstOff)^.ElementSize:=1;
+  PAnsiRec(p-AnsiFirstOff)^.Ref:=1;
+  PAnsiRec(p-AnsiFirstOff)^.Len:=count;
+  PAnsiChar(p)[count]:=#0;
+  if negative then
+    begin
+      PAnsiChar(p)^:='-';
+      int_str_digits(v,PAnsiChar(p)+1,count-1);
+    end
+  else
+    int_str_digits(v,PAnsiChar(p),count);
+  Pointer(S):=p;
+end;
+{$define FPC_HAS_ANSISTR_FROM_UINT64}
+{$endif}
+
+Procedure fpc_AnsiStr_UInt(v : ValUInt;Len : SizeInt; out S : RawByteString;cp : TSystemCodePage);[Public,Alias : 'FPC_ANSISTR_VALUINT']; compilerproc; {$ifndef FPC_HAS_ANSISTR_FROM_UINT64}inline;{$endif}
 Var
   SS : ShortString;
+{$ifdef FPC_HAS_ANSISTR_FROM_UINT64}
+  count : SizeInt;
+{$endif}
 begin
+{$ifdef FPC_HAS_ANSISTR_FROM_UINT64}
+  count:=int_str_count(v);
+  if Len<=count then
+    begin
+      ansistr_from_uint64(v,false,count,S,cp);
+      exit;
+    end;
+{$endif}
   str(v:Len,SS);
   S:=SS;
   SetCodePage(s,cp,false);
@@ -1183,10 +1278,25 @@ end;
 
 
 
-Procedure fpc_AnsiStr_SInt(v : ValSInt;Len : SizeInt; out S : RawByteString;cp : TSystemCodePage);[Public,Alias : 'FPC_ANSISTR_VALSINT']; compilerproc; inline;
+Procedure fpc_AnsiStr_SInt(v : ValSInt;Len : SizeInt; out S : RawByteString;cp : TSystemCodePage);[Public,Alias : 'FPC_ANSISTR_VALSINT']; compilerproc; {$ifndef FPC_HAS_ANSISTR_FROM_UINT64}inline;{$endif}
 Var
   SS : ShortString;
+{$ifdef FPC_HAS_ANSISTR_FROM_UINT64}
+  absv : qword;
+  count : SizeInt;
+{$endif}
 begin
+{$ifdef FPC_HAS_ANSISTR_FROM_UINT64}
+  absv:=qword(v);
+  if v<0 then
+    absv:=qword(-v); { also correct for low(v), because overflow checking is disabled }
+  count:=int_str_count(absv)+ord(v<0);
+  if Len<=count then
+    begin
+      ansistr_from_uint64(absv,v<0,count,S,cp);
+      exit;
+    end;
+{$endif}
   str (v:Len,SS);
   S:=SS;
   SetCodePage(s,cp,false);
