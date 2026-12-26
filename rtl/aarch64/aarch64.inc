@@ -671,6 +671,8 @@ asm
   b.lt .LCompareByteUnder16
   // x2 = start of the last 16 bytes, which can overlap the block before them
   sub x2, x2, #16
+  cmp x2, #16
+  b.ls .LCompareByteUpTo32
   mov x3, #0
 .LCompareByteLoop:
   ldr q0, [x0, x3]
@@ -711,6 +713,23 @@ asm
   cbnz x4, .LCompareByteLoop
   add x3, x3, #64
   b .LCompareByteNext
+.LCompareByteUpTo32:
+  ldr q0, [x0]
+  ldr q1, [x1]
+  ldr q2, [x0, x2]
+  ldr q3, [x1, x2]
+  eor v4.16b, v0.16b, v1.16b
+  eor v5.16b, v2.16b, v3.16b
+  orr v5.16b, v4.16b, v5.16b
+  umaxp v5.16b, v5.16b, v5.16b
+  fmov x4, d5
+  cbz x4, .LCompareByteEqual
+  umaxp v4.16b, v4.16b, v4.16b
+  fmov x4, d4
+  cbnz x4, .LCompareByteDiffer
+  // the difference is in the last 16 bytes
+  mov v0.16b, v2.16b
+  mov v1.16b, v3.16b
 .LCompareByteDiffer:
   // compare the first 8 bytes that differ as one big-endian number
   fmov x4, d0
