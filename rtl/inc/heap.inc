@@ -157,6 +157,14 @@ begin
 end;
 
 
+{$if (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{ Whether size bytes fit in the block p without resizing it. Also false if another memory manager is in use. }
+function default_heap_has_room(p: pointer; size: SizeUInt): boolean;
+begin
+  result:=(CodePointer(MemoryManager.MemSize)=CodePointer(@SysMemSize)) and (SysMemSize(p)>=size);
+end;
+{$endif}
+
 { Needed for calls from Assembler }
 function fpc_getmem(size:ptruint):pointer;compilerproc;[public,alias:'FPC_GETMEM'];
 begin

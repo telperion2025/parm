@@ -233,7 +233,47 @@ end;
 
 {$ifndef FPC_HAS_ANSISTR_CONCAT}
 {$define FPC_HAS_ANSISTR_CONCAT}
+{$if (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{ The general case, also defined as a separate routine to keep its register saving and calls out of the common case. }
+procedure ansistr_concat_general(var DestS:RawByteString;const S1,S2 : RawByteString;cp : TSystemCodePage); forward;
+{ In heap.inc. }
+function default_heap_has_room(p: pointer; size: SizeUInt): boolean; forward;
+
 procedure fpc_AnsiStr_Concat (var DestS:RawByteString;const S1,S2 : RawByteString;cp : TSystemCodePage); compilerproc;
+var
+  p, src: pointer;
+  S1Len, S2Len: SizeInt;
+  DestCP, S2CP: TSystemCodePage;
+begin
+  { Append a short string in place if the memory block still has room, which is common because its size was rounded up. }
+  p:=Pointer(S1);
+  src:=Pointer(S2);
+  if (p<>nil) and (src<>nil) and (Pointer(DestS)=p) and
+     (PAnsiRec(p-AnsiFirstOff)^.Ref=1) then
+    begin
+      DestCP:=cp;
+      if (cp=CP_NONE) or (cp=CP_ACP) then
+        DestCP:=DefaultSystemCodePage;
+      S2CP:=PAnsiRec(src-AnsiFirstOff)^.CodePage;
+      S1Len:=PAnsiRec(p-AnsiFirstOff)^.Len;
+      S2Len:=PAnsiRec(src-AnsiFirstOff)^.Len;
+      if (SizeUInt(S2Len-1)<16) and (PAnsiRec(p-AnsiFirstOff)^.CodePage=DestCP) and
+         ((S2CP=cp) or (S2CP=DestCP)) and
+         default_heap_has_room(p-AnsiFirstOff,AnsiFirstOff+1+S1Len+S2Len) then
+        begin
+          ansistr_copy_short(src,p+S1Len,S2Len);
+          PAnsiChar(p)[S1Len+S2Len]:=#0;
+          PAnsiRec(p-AnsiFirstOff)^.Len:=S1Len+S2Len;
+          exit;
+        end;
+    end;
+  ansistr_concat_general(DestS,S1,S2,cp);
+end;
+
+procedure ansistr_concat_general(var DestS:RawByteString;const S1,S2 : RawByteString;cp : TSystemCodePage);
+{$else}
+procedure fpc_AnsiStr_Concat (var DestS:RawByteString;const S1,S2 : RawByteString;cp : TSystemCodePage); compilerproc;
+{$endif}
 Var
   S1Len, S2Len: SizeInt;
   S1CP, S2CP, DestCP: TSystemCodePage;

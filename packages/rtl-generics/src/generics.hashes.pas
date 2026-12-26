@@ -129,6 +129,9 @@ function sdbm(AKey: Pointer; ALength: SizeInt): UInt32;
 function xxHash32(crc: cardinal; P: Pointer; len: integer): cardinal;{$IFNDEF CPUINTEL}inline;{$ENDIF}
 // pure pascal implementation of xxHash32
 function xxHash32Pascal(crc: cardinal; P: Pointer; len: integer): cardinal;
+// xxHash32 with crc 0 of the 4 or 8 bytes of a value
+function xxHash32Of(AValue: UInt32): UInt32; inline; overload;
+function xxHash32Of(AValue: UInt64): UInt32; inline; overload;
 
 type
   THasher = function(crc: cardinal; buf: Pointer; len: cardinal): cardinal;
@@ -1614,6 +1617,32 @@ const
 function Rol13(value: cardinal): cardinal; inline;
 begin
   result := RolDWord(value, 13);
+end;
+
+function xxHash32Final(AHash: UInt32): UInt32; inline;
+begin
+  Result := AHash xor (AHash shr 15);
+  Result := Result * PRIME32_2;
+  Result := Result xor (Result shr 13);
+  Result := Result * PRIME32_3;
+  Result := Result xor (Result shr 16);
+end;
+
+function xxHash32Of(AValue: UInt32): UInt32;
+begin
+  Result := PRIME32_5 + SizeOf(AValue);
+  Result := RolDWord(UInt32(Result + AValue * PRIME32_3), 17) * PRIME32_4;
+  Result := xxHash32Final(Result);
+end;
+
+function xxHash32Of(AValue: UInt64): UInt32;
+var
+  LWords: array[0..1] of UInt32 absolute AValue; // in the order in memory
+begin
+  Result := PRIME32_5 + SizeOf(AValue);
+  Result := RolDWord(UInt32(Result + LWords[0] * PRIME32_3), 17) * PRIME32_4;
+  Result := RolDWord(UInt32(Result + LWords[1] * PRIME32_3), 17) * PRIME32_4;
+  Result := xxHash32Final(Result);
 end;
 
 function xxHash32Pascal(crc: cardinal; P: Pointer; len: integer): cardinal;
