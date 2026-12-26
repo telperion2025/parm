@@ -46,11 +46,11 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-    System.RtlConsts, System.Classes, System.SysUtils, System.Generics.MemoryExpanders, System.Generics.Defaults,
+    System.RtlConsts, System.Classes, System.SysUtils, System.Generics.MemoryExpanders, System.Generics.Hashes, System.Generics.Defaults,
     System.Generics.Helpers, System.Generics.Strings, System.Types, System.Rtti;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-    RtlConsts, Classes, SysUtils, Generics.MemoryExpanders, Generics.Defaults,
+    RtlConsts, Classes, SysUtils, Generics.MemoryExpanders, Generics.Hashes, Generics.Defaults,
     Generics.Helpers, Generics.Strings, Types, Rtti;
 {$ENDIF FPC_DOTTEDUNITS}
 

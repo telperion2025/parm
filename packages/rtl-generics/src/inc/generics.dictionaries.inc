@@ -83,6 +83,7 @@ constructor TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS>.Create(ACapacity: S
   const AComparer: IEqualityComparer<TKey>);
 begin
   FEqualityComparer := AComparer;
+  FPlainKeys := _ComparesPlainValues(Pointer(AComparer), TypeInfo(TKey), SizeOf(TKey));
   SetCapacity(ACapacity);
 end;
 
@@ -885,7 +886,12 @@ end;
 function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndex(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
 begin
-  AHash := FEqualityComparer.GetHashCode(AKey);
+  if (SizeOf(TKey) = SizeOf(UInt32)) and FPlainKeys then
+    AHash := xxHash32Of(PUInt32(@AKey)^)
+  else if (SizeOf(TKey) = SizeOf(UInt64)) and FPlainKeys then
+    AHash := xxHash32Of(PUInt64(@AKey)^)
+  else
+    AHash := FEqualityComparer.GetHashCode(AKey);
   AHash := AHash or UInt32.GetSignMask;
   Result := FindBucketIndexForHash(AItems, AKey, AHash);
 end;
@@ -895,14 +901,18 @@ function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexForHash(
 var
   LLengthMask: SizeInt;
   i, m: SizeInt;
+  LHash: UInt32;
+  LPlainKeys: Boolean;
 begin
+  LHash := AHash;
+  LPlainKeys := FPlainKeys;
   m := Length(AItems);
 
   if m = 0 then
     Exit(-1);
 
   LLengthMask := m - 1;
-  Result := AHash and LLengthMask;
+  Result := LHash and LLengthMask;
 
   i := 0;
   repeat
@@ -913,14 +923,26 @@ begin
         Exit(not Result); // insert!
 
       // Same position?
-      if Hash = AHash then
-        if FEqualityComparer.Equals(AKey, Pair.Key) then
+      if Hash = LHash then
+      begin
+        if (SizeOf(TKey) = SizeOf(UInt32)) and LPlainKeys then
+        begin
+          if PUInt32(@AKey)^ = PUInt32(@Pair.Key)^ then
+            Exit;
+        end
+        else if (SizeOf(TKey) = SizeOf(UInt64)) and LPlainKeys then
+        begin
+          if PUInt64(@AKey)^ = PUInt64(@Pair.Key)^ then
+            Exit;
+        end
+        else if FEqualityComparer.Equals(AKey, Pair.Key) then
           Exit;
+      end;
     end;
 
     Inc(i);
 
-    Result := TProbeSequence.Probe(i, AHash) and LLengthMask;
+    Result := TProbeSequence.Probe(i, LHash) and LLengthMask;
 
   until false;
 end;
