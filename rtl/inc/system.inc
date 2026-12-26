@@ -163,6 +163,13 @@ function do_isdevice(handle:thandle):boolean;forward;
   { Avoid use of generic C code for move procedure }
   {$define FPC_SYSTEM_HAS_MOVE}
 {$endif}
+{$if defined(darwin) and defined(cpuaarch64)}
+  { The routines in aarch64.inc are faster than those of the C library.
+    Move and FillChar stay with the C library, because LLVM replaces calls
+    for a fixed size with a few instructions }
+  {$define FPC_SYSTEM_HAS_INDEXBYTE}
+  {$define FPC_SYSTEM_HAS_COMPAREBYTE}
+{$endif}
 { Under Haiku, bcopy cause a problem when searching for include file
   in the compiler. So, we use the internal implementation for now
   under BeOS and Haiku.  }
@@ -175,6 +182,10 @@ function do_isdevice(handle:thandle):boolean;forward;
 {$ifdef USE_CPU_MOVE}
   { Avoid use of generic C code for move procedure }
   {$undef FPC_SYSTEM_HAS_MOVE}
+{$endif}
+{$if defined(darwin) and defined(cpuaarch64)}
+  {$undef FPC_SYSTEM_HAS_INDEXBYTE}
+  {$undef FPC_SYSTEM_HAS_COMPAREBYTE}
 {$endif}
 {$endif FPC_USE_LIBC}
 
