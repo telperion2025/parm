@@ -215,7 +215,7 @@ begin
 end;
 function now_:Double;
 var t:timespec;
-begin clock_gettime(CLOCK_MONOTONIC,@t);Result:=t.tv_sec*1e3+t.tv_nsec/1e6; end;
+begin clock_gettime(CLOCK_MONOTONIC,@t);Result:=int64(t.tv_sec)*1000000000+t.tv_nsec;Result:=Result/1e6; end;
 var s:string; n:Integer; f,t:Double; r:u64; isf:Boolean;
 begin
   if ParamCount<2 then Halt(2);

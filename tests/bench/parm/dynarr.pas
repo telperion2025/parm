@@ -6,7 +6,7 @@ const CLOCK_MONOTONIC=6;
 function clock_gettime(id:longint; t:ptimespec):longint; cdecl; external 'c' name 'clock_gettime';
 {$endif}
 type TA=array of double; TI=array of longint;
-function now_:double; var ts:timespec; begin clock_gettime(CLOCK_MONOTONIC,@ts);result:=ts.tv_sec*1e3+ts.tv_nsec/1e6; end;
+function now_:double; var ts:timespec; begin clock_gettime(CLOCK_MONOTONIC,@ts);Result:=int64(ts.tv_sec)*1000000000+ts.tv_nsec;Result:=Result/1e6; end;
 function sum(const a:TA):double; noinline; var i:longint; begin result:=0; for i:=0 to high(a) do result:=result+a[i]; end;
 procedure add1(const a:TA; x:TA; n:longint); noinline; var i:longint; begin for i:=0 to n-1 do x[i]:=a[i]+1.0; end;
 function gather(const a:TA; const ix:TI):double; noinline; var i:longint; begin result:=0; for i:=0 to high(ix) do result:=result+a[ix[i]]; end;

@@ -8,7 +8,7 @@
 #   BEFORE_TREE/AFTER_TREE  FPC source trees (the native compiler is built in
 #                           and from AFTER_TREE)
 #   LLVMVER  -Clv version of the clang on the PATH (see ppca64 -h)
-set -e
+set -eo pipefail
 BOOT=$1; HERE=$(cd "$(dirname "$0")" && pwd)
 BEFORE=$(cd "$2" && pwd); AFTER=$(cd "$3" && pwd)
 mkdir -p "$4"; WORK=$(cd "$4" && pwd); REPS=${5:-5}
