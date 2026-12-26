@@ -51,7 +51,7 @@ implementation
        verbose,globtype,globals,cutils,
        aasmdata,
        symconst,symtype,symdef,defutil,
-       llvmbase,aasmllvm,aasmllvmmetadata,
+       llvmbase,llvmfeatures,aasmllvm,aasmllvmmetadata,
        cgbase,cgutils,pass_1,
        hlcgobj,
        nadd,ncal,ncnv,ncon
@@ -68,7 +68,7 @@ implementation
       result:=inherited pass_1;
       if not assigned(result) and
          is_fpu(left.resultdef) and
-         not(cs_opt_fastmath in current_settings.optimizerswitches) then
+         not llvm_default_fpenv then
         begin
           case nodetype of
             addn:

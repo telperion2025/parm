@@ -33,6 +33,12 @@
   {$fatal You need at least FPC 3.0.0 to build this version of FPC}
 {$endif}
 
+{$ifdef cpullvm}
+  { keep the floating point code in the RTL valid for programs that do trap
+    floating point exceptions }
+  {$optimization norelaxfp}
+{$endif cpullvm}
+
 { Using inlining for small system functions/wrappers }
 {$ifndef DISABLE_SYSTEMINLINE}
   {$inline on}

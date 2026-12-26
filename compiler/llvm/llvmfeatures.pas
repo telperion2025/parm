@@ -27,10 +27,15 @@ interface
 
 function llvm_constrained_si64tofp_support: boolean;
 
+{ whether the code generator can assume that the default floating point
+  environment is active (round to nearest, no trapping exceptions) and hence can
+  use regular rather than constrained floating point operations }
+function llvm_default_fpenv: boolean;
+
 implementation
 
 uses
-  globals,
+  globtype,globals,
   llvminfo;
 
 function llvm_constrained_si64tofp_support: boolean;
@@ -41,6 +46,12 @@ function llvm_constrained_si64tofp_support: boolean;
 {$else}
     result:=llvmflag_generic_constrained_si64tofp in llvmversion_properties[current_settings.llvmversion];
 {$endif}
+  end;
+
+
+function llvm_default_fpenv: boolean;
+  begin
+    result:=default_fpenv_assumed;
   end;
 
 

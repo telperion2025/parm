@@ -67,6 +67,11 @@ const
 var
   { widechar, because also used by widestring -> pwidechar conversions }
   emptychar : widechar;public name 'FPC_EMPTYCHAR';
+{$ifdef cpullvm}
+  { set if the main program was compiled under the assumption that floating
+    point exceptions do not trap }
+  maskfpuexceptions : boolean;
+{$endif cpullvm}
 {$ifndef FPC_NO_GENERIC_STACK_CHECK}
   { if the OS does the stack checking, we don't need any stklen from the
     main program }
@@ -1014,24 +1019,24 @@ function InterLockedCompareExchangePointer (var Target: pointer; NewValue: point
 {$endif FPC_SYSTEM_HAS_EXPLICIT_INTERLOCKED_POINTER}
 {$endif FPC_HAS_EXPLICIT_INTERLOCKED_POINTER}
 
-procedure fpc_objecterror; compilerproc;
+procedure fpc_objecterror;{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(210,get_pc_addr,get_frame);
 end;
 
-procedure fpc_rangeerror;[public,alias:'FPC_RANGEERROR']; compilerproc;
+procedure fpc_rangeerror;[public,alias:'FPC_RANGEERROR'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(201,get_pc_addr,get_frame);
 end;
 
 
-procedure fpc_divbyzero;[public,alias:'FPC_DIVBYZERO']; compilerproc;
+procedure fpc_divbyzero;[public,alias:'FPC_DIVBYZERO'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
 end;
 
 
-procedure fpc_overflow;[public,alias:'FPC_OVERFLOW']; compilerproc;
+procedure fpc_overflow;[public,alias:'FPC_OVERFLOW'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(215,get_pc_addr,get_frame);
 end;
@@ -1043,7 +1048,7 @@ begin
 end;
 
 
-procedure fpc_invalidpointer; [public,alias:'FPC_INVALIDPOINTER']; compilerproc;
+procedure fpc_invalidpointer; [public,alias:'FPC_INVALIDPOINTER'];{$ifdef cpullvm}noreturn;{$endif} compilerproc;
 begin
   HandleErrorAddrFrameInd(216,get_pc_addr,get_frame);
 end;
@@ -1184,6 +1189,16 @@ type
 var
   InitFinalTable : TInitFinalTable;external name 'INITFINAL';
 {$endif FPC_HAS_INDIRECT_ENTRY_INFORMATION}
+
+
+{$ifdef cpullvm}
+{ called before fpc_InitializeUnits by programs compiled under the assumption
+  that floating point exceptions do not trap; fpc_cpuinit then masks them }
+procedure fpc_maskfpuexceptions;[public,alias:'FPC_MASKFPUEXCEPTIONS']; compilerproc;
+begin
+  maskfpuexceptions:=true;
+end;
+{$endif cpullvm}
 
 
 procedure fpc_InitializeUnits;[public,alias:'FPC_INITIALIZEUNITS']; compilerproc;

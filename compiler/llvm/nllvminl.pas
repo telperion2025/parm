@@ -61,7 +61,7 @@ implementation
        pass_2,
        cgbase,cgutils,tgobj,hlcgobj,
        cpubase,
-       llvmbase,aasmllvm,aasmllvmmetadata;
+       llvmbase,llvmfeatures,aasmllvm,aasmllvmmetadata;
 
      procedure tllvminlinenode.maybe_remove_round_trunc_typeconv;
        var
@@ -223,7 +223,7 @@ implementation
         exceptmode: ansistring;
         procname: string[40];
       begin
-        if cs_opt_fastmath in current_settings.optimizerswitches then
+        if llvm_default_fpenv then
           begin
             case inlinenumber of
               in_fma_single:
@@ -280,7 +280,7 @@ implementation
       begin
         if left.resultdef.typ<>floatdef then
           internalerror(2018121601);
-        if cs_opt_fastmath in current_settings.optimizerswitches then
+        if llvm_default_fpenv then
           begin
             case tfloatdef(left.resultdef).floattype of
               s32real:

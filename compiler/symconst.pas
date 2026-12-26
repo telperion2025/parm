@@ -473,7 +473,7 @@ type
     pio_nested_access,
     { a stub/thunk }
     pio_thunk,
-    { compiled with fastmath enabled }
+    { compiled with fastmath or relaxfp enabled }
     pio_fastmath,
     { inline is forbidden (calls get_frame) }
     pio_inline_forbidden

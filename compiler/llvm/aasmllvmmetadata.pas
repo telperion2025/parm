@@ -199,7 +199,7 @@ implementation
     fmodule,
     symdef,
     dbgdwarfconst,
-    aasmdata,aasmllvm;
+    aasmdata,aasmllvm,llvmfeatures;
 
   function llvm_getmetadatareftypedconst(metadata: tai_llvmbasemetadatanode): tai_simpletypedconst;
     begin
@@ -211,7 +211,7 @@ implementation
 
   function llvm_constrainedexceptmodestring: ansistring;
     begin
-      if not(cs_opt_fastmath in current_settings.optimizerswitches) then
+      if not llvm_default_fpenv then
         result:='fpexcept.maytrap'
       else
         result:='fpexcept.ignore'

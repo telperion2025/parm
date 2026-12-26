@@ -44,6 +44,8 @@ interface
        private
         constarrayoffset: aint;
         arraytopointerconverted: boolean;
+       protected
+        procedure rangecheck_array; override;
        public
         procedure pass_generate_code; override;
         procedure update_reference_reg_mul(maybe_const_reg: tregister; regsize: tdef; l: aint); override;
@@ -56,7 +58,7 @@ implementation
 
     uses
       verbose,cutils,
-      aasmdata,aasmllvm,
+      aasmbase,aasmdata,aasmllvm,
       symtable,symconst,symdef,defutil,
       nmem,
       cpubase,llvmbase,hlcgobj,hlcgllvm;
@@ -100,6 +102,52 @@ implementation
       end;
 
   { tllvmvecnode }
+
+  procedure tllvmvecnode.rangecheck_array;
+    var
+      href: treference;
+      highptrdef: tdef;
+      arrptrreg,
+      highreg,
+      indexreg: tregister;
+      errorlab,
+      oklab: tasmlabel;
+    begin
+      if not is_dynamic_array(left.resultdef) or
+         (ado_isconvertedpointer in tarraydef(left.resultdef).arrayoptions) then
+        begin
+          inherited;
+          exit;
+        end;
+      { Perform the check inline, because calling fpc_dynarray_rangecheck for
+        every access prevents LLVM from optimising the surrounding code. At this
+        point, location.reference.base contains the pointer to the array data.
+
+        if (arr=nil) or (sizeuint(index)>sizeuint(high(arr))) then
+          fpc_rangeerror
+      }
+      highptrdef:=cpointerdef.getreusable(ossinttype);
+      arrptrreg:=hlcg.getaddressregister(current_asmdata.CurrAsmList,highptrdef);
+      hlcg.a_load_reg_reg(current_asmdata.CurrAsmList,left.resultdef,highptrdef,location.reference.base,arrptrreg);
+      { sign extends signed indices, so negative values become larger than any
+        valid upper bound }
+      indexreg:=hlcg.getintregister(current_asmdata.CurrAsmList,ossinttype);
+      hlcg.a_load_loc_reg(current_asmdata.CurrAsmList,right.resultdef,ossinttype,right.location,indexreg);
+
+      current_asmdata.getjumplabel(errorlab);
+      current_asmdata.getjumplabel(oklab);
+      hlcg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,highptrdef,OC_EQ,0,arrptrreg,errorlab);
+      { the upper bound is stored right before the array data }
+      hlcg.reference_reset_base(href,highptrdef,arrptrreg,-ossinttype.size,ctempposinvalid,ossinttype.alignment,[]);
+      highreg:=hlcg.getintregister(current_asmdata.CurrAsmList,ossinttype);
+      hlcg.a_load_ref_reg(current_asmdata.CurrAsmList,ossinttype,ossinttype,href,highreg);
+      { index<=high }
+      hlcg.a_cmp_reg_reg_label(current_asmdata.CurrAsmList,ossinttype,OC_BE,highreg,indexreg,oklab);
+      hlcg.a_label(current_asmdata.CurrAsmList,errorlab);
+      hlcg.g_call_system_proc(current_asmdata.CurrAsmList,'fpc_rangeerror',[],nil).resetiftemp;
+      hlcg.a_label(current_asmdata.CurrAsmList,oklab);
+    end;
+
 
   procedure tllvmvecnode.pass_generate_code;
     var

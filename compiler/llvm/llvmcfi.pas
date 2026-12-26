@@ -2,8 +2,8 @@
     Copyright (c) 2019 by Jonas Maebe, member of the Free Pascal Compiler
     development team
 
-    LLVM CFI wrapper: use native CFI instance for pure assembler routines,
-    and dummy one for LLVM (the LLVM code generator will take care of CFI)
+    LLVM CFI handling: use a dummy CFI instance, because the LLVM code generator
+    takes care of CFI for all routines (including pure assembler ones)
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -27,121 +27,16 @@ unit llvmcfi;
 
   interface
 
-    uses
-      aasmbase,
-      aasmdata,
-      cgbase;
-
-    type
-      tllvmcfi = class(TAsmCFI)
-        constructor create; override;
-        destructor destroy; override;
-        procedure generate_code(list: TAsmList); override;
-        procedure start_frame(list:TAsmList);override;
-        procedure end_frame(list:TAsmList);override;
-        procedure outmost_frame(list:TAsmList);override;
-        procedure cfa_offset(list:TAsmList;reg:tregister;ofs:longint);override;
-        procedure cfa_restore(list:TAsmList;reg:tregister);override;
-        procedure cfa_def_cfa_register(list:TAsmList;reg:tregister);override;
-        procedure cfa_def_cfa_offset(list:TAsmList;ofs:longint);override;
-        function get_frame_start: TAsmLabel; override;
-        function get_cfa_list: TAsmList; override;
-       private
-         fnativecfi: TAsmCFI;
-      end;
-
   implementation
 
     uses
-      symconst,
-      procinfo;
-
-    var
-      nativecficlass: TAsmCFIClass;
-
-    constructor tllvmcfi.create;
-      begin
-        inherited;
-        fnativecfi:=nativecficlass.create;
-      end;
-
-
-    destructor tllvmcfi.destroy;
-      begin
-        fnativecfi.free;
-        inherited destroy;
-      end;
-
-
-    procedure tllvmcfi.generate_code(list: TAsmList);
-      begin
-        fnativecfi.generate_code(list);
-      end;
-
-
-    procedure tllvmcfi.start_frame(list: TAsmList);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.start_frame(list);
-      end;
-
-
-    procedure tllvmcfi.end_frame(list: TAsmList);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.end_frame(list);
-      end;
-
-
-    procedure tllvmcfi.outmost_frame(list: TAsmList);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.outmost_frame(list);
-      end;
-
-
-    procedure tllvmcfi.cfa_offset(list: TAsmList; reg: tregister; ofs: longint);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.cfa_offset(list, reg, ofs);
-      end;
-
-
-    procedure tllvmcfi.cfa_restore(list: TAsmList; reg: tregister);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.cfa_restore(list, reg);
-      end;
-
-
-    procedure tllvmcfi.cfa_def_cfa_register(list: TAsmList; reg: tregister);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.cfa_def_cfa_register(list, reg);
-      end;
-
-
-    procedure tllvmcfi.cfa_def_cfa_offset(list: TAsmList; ofs: longint);
-      begin
-        if po_assembler in current_procinfo.procdef.procoptions then
-          fnativecfi.cfa_def_cfa_offset(list, ofs);
-      end;
-
-
-    function tllvmcfi.get_frame_start: TAsmLabel;
-      begin
-        result:=fnativecfi.get_frame_start;
-      end;
-
-
-    function tllvmcfi.get_cfa_list: TAsmList;
-      begin
-        result:=fnativecfi.get_cfa_list;
-      end;
-
+      aasmdata;
 
 begin
-  nativecficlass:=CAsmCFI;
-  CAsmCFI:=tllvmcfi;
+  { LLVM generates the call frame information for all routines itself. This
+    includes pure assembler routines: they are emitted as naked functions rather
+    than as module-level assembly, and LLVM also adds an FDE for those. If we
+    would generate one as well, the FDEs would overlap and GNU ld refuses to
+    create the .eh_frame_hdr section. }
+  CAsmCFI:=TAsmCFI;
 end.
-

@@ -58,9 +58,9 @@ interface
        tcgvecnode = class(tvecnode)
          function get_mul_size : asizeint;
        private
-         procedure rangecheck_array;
          procedure rangecheck_string;
        protected
+         procedure rangecheck_array;virtual;
          function get_address_type: tdef;virtual;
          {# This routine is used to calculate the address of the reference.
             On entry reg contains the index in the array,

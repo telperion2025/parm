@@ -51,6 +51,11 @@
 {$inline on}
 {$ENDIF}
 {$GOTO on}
+{$ifdef cpullvm}
+  { keep the floating point code in the RTL valid for programs that do trap
+    floating point exceptions }
+  {$optimization norelaxfp}
+{$endif cpullvm}
 {$IFNDEF FPC_DOTTEDUNITS}
 unit Math;
 {$ENDIF FPC_DOTTEDUNITS}
