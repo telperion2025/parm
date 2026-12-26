@@ -1427,12 +1427,6 @@ implementation
                       writer.AsmWrite(llvmencodeproctype(tprocdef(taillvmdecl(hp).def), '', lpd_def));
                       WriteFunctionFlags(tprocdef(taillvmdecl(hp).def));
                       WriteFramePointerFlag(tprocdef(taillvmdecl(hp).def));
-{$ifdef aarch64}
-                      { Otherwise a function can start at any instruction, and its
-                        speed depends on the size of the code before it }
-                      if not(cs_opt_size in current_settings.optimizerswitches) then
-                        writer.AsmWrite(' align 16');
-{$endif aarch64}
                       if assigned(tprocdef(taillvmdecl(hp).def).personality) then
                         begin
                           if not(llvmflag_opaque_ptr in llvmversion_properties[current_settings.llvmversion]) then
