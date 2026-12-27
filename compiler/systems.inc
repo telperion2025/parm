@@ -297,6 +297,7 @@
              ,as_clang_llvm_darwin
              ,as_m68k_elf32
              ,as_win64_gas
+             ,as_aarch64_macho
        );
 
        tlink = (ld_none,

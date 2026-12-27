@@ -508,7 +508,8 @@ interface
 
        { all internal writers }
        asms_internals = asms_int_coff + asms_int_elf
-                        + [as_i8086_omf, as_z80_rel, as_wasm32_wasm, as_i386_macho];
+                        + [as_i8086_omf, as_z80_rel, as_wasm32_wasm, as_i386_macho,
+                           as_aarch64_macho];
 
        cpu2str : array[TSystemCpu] of string[12] =
             ('','i386','m68k','alpha','powerpc','sparc','vm','ia64','x86_64',

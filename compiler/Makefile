@@ -700,7 +700,7 @@ ifeq ($(PPC_TARGET),jvm)
 override LOCALOPT+=-Fujvm
 endif
 ifeq ($(PPC_TARGET),aarch64)
-override LOCALOPT+=-Fuarmgen
+override LOCALOPT+=-Fuarmgen -Fupasasm
 endif
 ifeq ($(PPC_TARGET),i8086)
 override LOCALOPT+=-Fux86
