@@ -1213,6 +1213,8 @@ begin
         begin
           obj.line := line;
           obj.reserve(y, '__DATA', '.bss', n, size);
+          y^.kind := 1;
+          y^.size := n;
         end;
       end;
     '.file', '.ident', '.loc', '.arch', '.arch_extension', '.cpu',
