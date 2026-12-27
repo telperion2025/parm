@@ -4,7 +4,8 @@
 # LLVM's optimisations matter. Everything is written to WORK.
 #
 # usage: codegen.sh BOOTSTRAP_COMPILER TREE WORK build|run|compile
-#   BOOTSTRAP_COMPILER  ppca64 of FPC 3.2.2
+#   BOOTSTRAP_COMPILER  native ppca64 that knows the vector instructions in
+#                       rtl/aarch64, such as "native" from run.sh; 3.2.2 doesn't
 #   TREE                source tree; it is built in, so use a scratch copy
 #   LLVMVER             -Clv version of the clang on the PATH
 #   REPS                timing rounds (default 7)
@@ -30,7 +31,7 @@ abl() { # NAME clang options
 case $PART in
 build)
   mkdir -p "$WORK/native" "$WORK/llvm"
-  run native-compiler make -C "$TREE" compiler_cycle FPC="$BOOT" OPT="-O2 $SYS"
+  run native-compiler make -C "$TREE" compiler_cycle OVERRIDEVERSIONCHECK=1 FPC="$BOOT" OPT="-O2 $SYS"
   cp "$TREE/compiler/ppca64" "$WORK/native/ppc"
   rtl "$WORK/native/ppc" "$WORK/native.units" native-rtl "-O2 $SYS"
   mkdir -p "$WORK/llvm.cu"
@@ -83,8 +84,9 @@ compile)
     for i in 1 2 3 4 5; do rm -rf "$WORK/t.d"; mkdir -p "$WORK/t.d"; /usr/bin/time -p "$@" 2>&1 >/dev/null | awk '{a[$1]=$2} END{print a["real"],a["user"]+a["sys"]}'; done |
       sort -n | awk -v l="$l" 'NR==1||$2<c{c=$2} NR==1{e=$1} END{printf "%-40s elapsed %6.2f  cpu %6.2f\n",l,e,c}'
   }
-  for c in native llvm; do
-    X=; [ $c = llvm ] && X=$CLANG
+  for c in ${COMPILERS:-native llvm}; do
+    # NOLLVM: compile the same source with both
+    X=; [ $c = llvm ] && X="$CLANG -dNOLLVM"
     F="$WORK/$c/ppc -n -Fu$WORK/$c.units $SYS -FU$WORK/t.d -o$WORK/t.d/x $X"
     t "$c small program (hand.pas) -O3" $F -O3 "$HERE/hand.pas"
     t "$c bench.pas and its units -O3" $F $PKG -O3 "$HERE/bench.pas"
