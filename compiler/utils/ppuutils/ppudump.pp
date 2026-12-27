@@ -2409,6 +2409,7 @@ const
         'Use a memory model to support >2GB static data on 64 Bit target', {cs_large}
         'Generate UF2 binary', {cs_generate_uf2}
         'Link using ld.lld GNU compatible LLVM linker', {cs_link_lld}
+        'Link using the linker in the compiler', {cs_link_own}
         'Skip shebang line in main source file' {cs_skip_shebang}
        );
     localswitchname : array[tlocalswitch] of string[50] =

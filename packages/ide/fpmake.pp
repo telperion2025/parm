@@ -357,6 +357,9 @@ begin
         if CompilerTarget in [arm, aarch64] then
           P.Options.Add('-Fu'+CompilerDir+'/armgen');
 
+        if CompilerTarget in [x86_64, aarch64] then
+          P.Options.Add('-Fu'+CompilerDir+'/pasld');
+
         if CompilerTarget in [sparc, sparc64] then
           begin
               P.Options.Add('-Fu'+CompilerDir+'/sparcgen');

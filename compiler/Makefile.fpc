@@ -401,7 +401,7 @@ endif
 
 # x86_64 specific
 ifeq ($(PPC_TARGET),x86_64)
-override LOCALOPT+=-Fux86 -Fix86
+override LOCALOPT+=-Fux86 -Fix86 -Fupasld
 endif
 
 # PowerPC specific
@@ -466,7 +466,7 @@ endif
 
 # AArch64 specific
 ifeq ($(PPC_TARGET),aarch64)
-override LOCALOPT+=-Fuarmgen
+override LOCALOPT+=-Fuarmgen -Fupasld
 endif
 
 # i8086 specific

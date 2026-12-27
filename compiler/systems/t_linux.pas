@@ -50,6 +50,7 @@ interface
       linklibc: boolean;
       Function  WriteResponseFile(isdll:boolean) : Boolean;
       function postprocessexecutable(const fn: string; isdll: boolean): boolean;
+      function UseOwnLinker(const ldname: ansistring): boolean;
     public
       constructor Create;override;
       procedure SetDefaultInfo;override;
@@ -85,6 +86,9 @@ implementation
     comprsrc,
     ogelf,owar,
     rescmn, i_linux
+{$if defined(x86_64) or defined(aarch64)}
+    ,ownlink
+{$endif}
     ;
 
 {*****************************************************************************
@@ -121,6 +125,10 @@ implementation
 {*****************************************************************************
                                   TLINKERLINUX
 *****************************************************************************}
+
+{$if defined(x86_64) or defined(aarch64)}
+  {$define has_own_linker}
+{$endif}
 
 procedure SetupLibrarySearchPath;
 begin
@@ -854,6 +862,30 @@ begin
 end;
 
 
+{ link with the linker in the compiler? ldname is the one to be called otherwise }
+function TLinkerLinux.UseOwnLinker(const ldname: ansistring): boolean;
+begin
+  result:=false;
+{$ifdef has_own_linker}
+  if not(target_info.system in [system_x86_64_linux,system_aarch64_linux]) or
+     (current_settings.globalswitches*[cs_link_nolink,cs_link_on_target]<>[]) then
+    exit;
+  if cs_link_own in current_settings.globalswitches then
+    exit(true);
+  { it does not do LTO }
+  if (cs_link_lld in current_settings.globalswitches) or
+     (cs_lto in current_settings.moduleswitches) then
+    exit;
+  { FindUtil gives the bare name if there is none }
+  result:=
+    not FileExists(FindUtil(utilsprefix+ldname+'.bfd',false),true) and
+    not FileExists(FindUtil(utilsprefix+ldname,false),true);
+  if result then
+    Comment(V_Hint,'There is no '+utilsprefix+ldname+', using the linker in the compiler');
+{$endif has_own_linker}
+end;
+
+
 function TLinkerLinux.MakeExecutable:boolean;
 var
   i : longint;
@@ -941,14 +973,21 @@ begin
   if cs_large in current_settings.globalswitches then
     cmdstr:=cmdstr+' --no-relax';
 
-  s:=FindUtil(utilsprefix+BinStr+'.bfd',false);
-  if FileExists(s, True) then
-    binstr:=s
+{$ifdef has_own_linker}
+  if UseOwnLinker(BinStr) then
+    success:=LinkWithOwnLinker(CmdStr)
   else
-    { fallback to ld for very old or custom binutils }
-    binstr:=FindUtil(utilsprefix+BinStr);
+{$endif has_own_linker}
+    begin
+      s:=FindUtil(utilsprefix+BinStr+'.bfd',false);
+      if FileExists(s, True) then
+        binstr:=s
+      else
+        { fallback to ld for very old or custom binutils }
+        binstr:=FindUtil(utilsprefix+BinStr);
 
-  success:=DoExec(binstr,CmdStr,true,false);
+      success:=DoExec(binstr,CmdStr,true,false);
+    end;
 
   { Create external .dbg file with debuginfo }
   if success and (cs_link_separate_dbg_file in current_settings.globalswitches) then
@@ -1058,6 +1097,20 @@ begin
     cannot be caught }
   if tf_use_psabieh in target_info.flags then
     cmdstr:=cmdstr+ ' --eh-frame-hdr';
+
+{$ifdef has_own_linker}
+  if UseOwnLinker(binstr) then
+    begin
+      if cs_link_strip in current_settings.globalswitches then
+        cmdstr:=cmdstr+' -s';
+      success:=LinkWithOwnLinker(cmdstr);
+      { it is stripped already }
+      if success then
+        DeleteFile(outputexedir+Info.ResName);
+      MakeSharedLibrary:=success;
+      exit;
+    end;
+{$endif has_own_linker}
 
   success:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
 

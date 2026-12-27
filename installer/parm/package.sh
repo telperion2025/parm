@@ -69,7 +69,7 @@ first() (
   mkdir -p "$work/first/units" && cp -R "$src/compiler" "$work/first/src" && cd "$work/first/src" &&
   "$boot" -n "-Fu$units/rtl" $sys -FU../units -FE.. utils/msg2inc.pp &&
   ../msg2inc msg/errore.msg msg msg &&
-  "$boot" -n "-Fu$units/*" "-Fu$units/rtl" $sys -O2 -Sgic -d$cpu -Fuarmgen \
+  "$boot" -n "-Fu$units/*" "-Fu$units/rtl" $sys -O2 -Sgic -d$cpu -Fuarmgen -Fupasld \
     -Fu$cpu -Fi$cpu -Fusystems -Fi. -FU../units -FE.. -o../$ppc pp.pas
 )
 if [ $cpu = aarch64 ]; then
