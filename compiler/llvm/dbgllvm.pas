@@ -2958,7 +2958,13 @@ implementation
                     positionmeta:=filepos_getmetanode(procdeffileinfo,procdeffileinfo,functionscope,true);
                   end;
 
-                if assigned(positionmeta) then
+                { No line info for stack slots: without optimisations, LLVM puts
+                  the instruction that computes the address of a slot next to
+                  its use, but with the line of the alloca. A debugger would
+                  then jump back to the start of the routine in the middle of
+                  a statement }
+                if assigned(positionmeta) and
+                   (taillvm(hp).llvmopcode<>la_alloca) then
                   taillvm(hp).addinsmetadata(tai_llvmmetadatareferenceoperand.createreferenceto('dbg',positionmeta));
 
                 if (cs_debuginfo in current_settings.moduleswitches) and
