@@ -709,21 +709,20 @@ unit agcpumacho;
       var
         y: PSymbol;
         e: TExpression;
-        code: longint;
       begin
+        if (hp.sym^='') or (hp.value^='') then
+          begin
+            obj.error('.set needs two names');
+            exit;
+          end;
         y:=Lookup(hp.sym^);
         fillchar(e,sizeof(e),0);
         case hp.kind of
           spk_set,
           spk_set_global:
             begin
-              { .set in assembler blocks can also be with a number }
-              val(hp.value^,e.add,code);
-              if code<>0 then
-                begin
-                  e.add:=0;
-                  e.symbol:=Lookup(hp.value^);
-                end;
+              { always a name, even if it looks like a number }
+              e.symbol:=Lookup(hp.value^);
               obj.assign(y,e);
               if hp.kind=spk_set_global then
                 y^.global:=true;

@@ -25,8 +25,9 @@ interface
 const
   EM_X86_64 = 62; EM_AARCH64 = 183;
 
-  SHF_WRITE = 1; SHF_ALLOC = 2; SHF_EXEC = 4;
+  SHF_WRITE = 1; SHF_ALLOC = 2; SHF_EXEC = 4; SHF_TLS = $400;
   SHT_PROGBITS = 1; SHT_SYMTAB = 2; SHT_STRTAB = 3; SHT_RELA = 4; SHT_NOBITS = 8;
+  SHT_NOTE = 7; SHT_INIT_ARRAY = 14; SHT_FINI_ARRAY = 15; SHT_PREINIT_ARRAY = 16;
 
   { Mach-O: types of sections, and attributes }
   S_REGULAR = 0; S_ZEROFILL = 1; S_CSTRING_LITERALS = 2; S_4BYTE_LITERALS = 3; S_8BYTE_LITERALS = 4;
@@ -40,6 +41,13 @@ const
 
   { for whom a Mach-O file is }
   PLATFORM_MACOS = 1; PLATFORM_IOS = 2; PLATFORM_IOSSIMULATOR = 7;
+  { the others that .build_version can name }
+  PLATFORMS: array[0..12] of record name: string[17]; number: LongInt; end = (
+    (name: 'macos'; number: PLATFORM_MACOS), (name: 'ios'; number: PLATFORM_IOS), (name: 'tvos'; number: 3),
+    (name: 'watchos'; number: 4), (name: 'bridgeos'; number: 5), (name: 'maccatalyst'; number: 6),
+    (name: 'iossimulator'; number: PLATFORM_IOSSIMULATOR), (name: 'tvossimulator'; number: 8),
+    (name: 'watchossimulator'; number: 9), (name: 'driverkit'; number: 10), (name: 'xros'; number: 11),
+    (name: 'xrsimulator'; number: 12), (name: 'xrossimulator'; number: 12));
 
 type
   TFormat = (ELF, MACHO);
@@ -78,6 +86,9 @@ type
     defined, global, weak, common, used: Boolean;
     hidden: Boolean;            { not for others than this program }
     kept: Boolean;              { even if nobody uses it }
+    secret: Boolean;            { .local said that no other file is to see it }
+    itself: Boolean;            { relocations have to name it, not its section }
+    description: LongWord;      { what .desc says of it (Mach-O) }
     temporary: Boolean;         { a label that is of no use to the linker }
     kind: Byte;
     index: LongInt;
@@ -168,7 +179,9 @@ type
     procedure code(w: LongWord);
     { n bytes with this value }
     procedure space(n: Int64; value: Byte);
-    procedure align(n: LongInt);
+    { up to a multiple of n. With fill 0 to 255 instead of what is usual; not
+      at all if that takes more than most bytes, unless most is 0 }
+    procedure align(n: LongInt; fill: LongInt = -1; most: LongInt = 0);
     procedure fix(kind: LongInt; const value: TExpression; ahead: LongInt = 0);
     procedure region(kind: Word);
     procedure endregion;
@@ -296,12 +309,17 @@ begin
     begin
       { the usual ones need not say what they are }
       flags := 0;
-      if Pos('.text', name) = 1 then flags := SHF_ALLOC or SHF_EXEC
+      if (Pos('.text', name) = 1) or (name = '.init') or (name = '.fini') then flags := SHF_ALLOC or SHF_EXEC
       else if Pos('.rodata', name) = 1 then flags := SHF_ALLOC
-      else if (Pos('.data', name) = 1) or (Pos('.bss', name) = 1) then flags := SHF_ALLOC or SHF_WRITE;
+      else if (Pos('.data', name) = 1) or (Pos('.bss', name) = 1) or
+        (Pos('.init_array', name) = 1) or (Pos('.fini_array', name) = 1) then flags := SHF_ALLOC or SHF_WRITE
+      else if (Pos('.tdata', name) = 1) or (Pos('.tbss', name) = 1) then flags := SHF_ALLOC or SHF_WRITE or SHF_TLS;
     end;
     if kind = 0 then
-      if Pos('.bss', name) = 1 then kind := SHT_NOBITS else kind := SHT_PROGBITS;
+      if (Pos('.bss', name) = 1) or (Pos('.tbss', name) = 1) then kind := SHT_NOBITS
+      else if Pos('.init_array', name) = 1 then kind := SHT_INIT_ARRAY
+      else if Pos('.fini_array', name) = 1 then kind := SHT_FINI_ARRAY
+      else kind := SHT_PROGBITS;
     s^.flags := flags;
     s^.kind := kind;
     if lastsection = nil then sections := s else lastsection^.next := s;
@@ -330,7 +348,7 @@ begin
     if lastsection = nil then sections := s else lastsection^.next := s;
     lastsection := s;
     current := s;
-    if attributes and S_ATTR_DEBUG = 0 then
+    if (attributes and S_ATTR_DEBUG = 0) or (segment = '__LD') then
     begin
       { something for the linker to hold on to, even if nothing here has a name }
       Str(sectioncount, number);
@@ -357,6 +375,23 @@ const
     (name: 'live_support'; value: S_ATTR_LIVE_SUPPORT),
     (name: 'self_modifying_code'; value: S_ATTR_SELF_MODIFYING_CODE),
     (name: 'debug'; value: S_ATTR_DEBUG));
+  { what these are does not have to be said, and cannot be changed }
+  KNOWN: array[0..14] of record name: string[23]; value: LongWord; end = (
+    (name: '__TEXT,__text'; value: S_ATTR_PURE_INSTRUCTIONS),
+    (name: '__TEXT,__cstring'; value: S_CSTRING_LITERALS),
+    (name: '__TEXT,__literal4'; value: S_4BYTE_LITERALS),
+    (name: '__TEXT,__literal8'; value: S_8BYTE_LITERALS),
+    (name: '__TEXT,__literal16'; value: S_16BYTE_LITERALS),
+    (name: '__TEXT,__eh_frame'; value: S_COALESCED or S_ATTR_NO_TOC or S_ATTR_STRIP_STATIC_SYMS or S_ATTR_LIVE_SUPPORT),
+    (name: '__DATA,__bss'; value: S_ZEROFILL),
+    (name: '__DATA,__common'; value: S_ZEROFILL),
+    (name: '__DATA,__thread_bss'; value: S_THREAD_LOCAL_ZEROFILL),
+    (name: '__DATA,__thread_data'; value: S_THREAD_LOCAL_REGULAR),
+    (name: '__DATA,__thread_vars'; value: S_THREAD_LOCAL_VARIABLES),
+    (name: '__DATA,__thread_init'; value: S_THREAD_LOCAL_INIT_FUNCTION_POINTERS),
+    (name: '__DATA,__thread_ptr'; value: S_THREAD_LOCAL_VARIABLE_POINTERS),
+    (name: '__DATA,__la_symbol_ptr'; value: S_LAZY_SYMBOL_POINTERS),
+    (name: '__DATA,__nl_symbol_ptr'; value: S_NON_LAZY_SYMBOL_POINTERS));
 var at: LongInt; segment, name, t: string; flags: LongWord; i: LongInt; found: Boolean;
 
   function piece: string;
@@ -392,7 +427,6 @@ begin
     name := piece;
     if (segment = '') or (name = '') then Exit(False);
     flags := 0;
-    if (segment = '__TEXT') and (name = '__text') then flags := S_ATTR_PURE_INSTRUCTIONS;
     t := piece;
     if t <> '' then
     begin
@@ -409,6 +443,9 @@ begin
         t := piece;
       end;
     end;
+    for i := 0 to High(KNOWN) do if KNOWN[i].name = segment + ',' + name then flags := KNOWN[i].value;
+    if (segment = '__DWARF') and ((Pos('__debug_', name) = 1) or (Pos('__apple_', name) = 1)) or
+      (segment + name = '__LD__compact_unwind') then flags := S_ATTR_DEBUG;
     entermacho(segment, name, flags);
   end;
 end;
@@ -452,7 +489,7 @@ begin
   Inc(current^.size, n);
 end;
 
-procedure TObjectFile.align(n: LongInt);
+procedure TObjectFile.align(n, fill, most: LongInt);
 var gap: LongInt;
 begin
   if n < 1 then Exit;
@@ -463,7 +500,9 @@ begin
   end;
   if n > current^.align then current^.align := n;
   gap := -current^.size and (n - 1);
-  if (current^.flags and SHF_EXEC) <> 0 then idle(gap) else space(gap, 0);
+  if (most > 0) and (gap > most) then Exit;
+  if fill >= 0 then space(gap, fill and 255)
+  else if (current^.flags and SHF_EXEC) <> 0 then idle(gap) else space(gap, 0);
 end;
 
 procedure TObjectFile.region(kind: Word);
@@ -542,6 +581,12 @@ end;
 
 procedure TObjectFile.assign(y: PSymbol; const e: TExpression);
 begin
+  { another .set may change it, but not if it is a place }
+  if y^.defined and (y^.section <> nil) then
+  begin
+    error('symbol ''' + y^.name + ''' is already defined');
+    Exit;
+  end;
   y^.defined := True;
   y^.alias := e.symbol;
   y^.minus := e.minus;
@@ -584,6 +629,7 @@ end;
 
 procedure TObjectFile.fix(kind: LongInt; const value: TExpression; ahead: LongInt);
 begin
+  if current^.kind = SHT_NOBITS then begin error('only zeros can be in ' + current^.name); Exit; end;
   if nfixups = Length(fixups) then SetLength(fixups, nfixups * 2 + 256);
   with fixups[nfixups] do
   begin
@@ -635,7 +681,7 @@ end;
   name of a condition }
 function listed(y: PSymbol): Boolean;
 begin
-  Result := not y^.temporary and (((y^.alias = nil) and (y^.defined or y^.used)) or y^.global);
+  Result := y^.itself or not y^.temporary and (((y^.alias = nil) and (y^.defined or y^.used)) or y^.global);
 end;
 
 { the same for Mach-O, where another name for a place is a name like any other }
@@ -681,6 +727,9 @@ begin
       error('nothing defines ' + f.value.symbol^.name);
     if f.kind >= 1000 then error('ELF has nothing for this use of ' + f.value.symbol^.name);
     f.value.symbol^.used := True;
+    { a place in the table of addresses belongs to a symbol; the linker does
+      not look at what is added }
+    if (machine = 183) and ((f.kind = 311) or (f.kind = 312)) or (machine = 62) and ((f.kind = 9) or (f.kind = 41) or (f.kind = 42)) then f.value.symbol^.itself := True;
     fixups[n] := f;
     Inc(n);
   end;
@@ -723,6 +772,8 @@ var
       section := t.symbol^.section^.index;
     end;
     info := y^.kind;
+    { a variable of a thread }
+    if (t.symbol <> nil) and (t.symbol^.section <> nil) and (t.symbol^.section^.flags and SHF_TLS <> 0) then info := 6;
     if y^.weak then info := info or $20
     else if y^.global or not y^.defined then info := info or $10;
     if y^.hidden then info := info or $200;
@@ -788,7 +839,7 @@ begin
     with fixups[i] do
     begin
       add := value.add;
-      if islocal(value.symbol) then
+      if islocal(value.symbol) and not value.symbol^.itself then
       begin
         sym := value.symbol^.section^.index;
         Inc(add, value.symbol^.value);
@@ -1100,7 +1151,7 @@ var
   end;
 
   procedure symbol(y: PSymbol);
-  var kind, section, more: LongInt; value: Int64; t: TExpression; n: LongInt;
+  var kind, section, more: LongInt; value: Int64; t: TExpression; n: LongInt; other: PSymbol;
   begin
     FillChar(t, SizeOf(t), 0);
     t.symbol := y;
@@ -1132,7 +1183,13 @@ var
     if y^.global or (kind = 0) then kind := kind or 1;
     if y^.hidden then kind := kind or 16;
     if y^.weak then if y^.defined then more := more or $80 else more := more or $40;
-    if y^.kept then more := more or $20;
+    { a place at some distance from a symbol does not begin a piece of its own }
+    if (kind and 14 = 14) and (t.symbol <> y) and (t.add <> 0) then more := more or $200;
+    { another name for a symbol is kept like that }
+    other := y;
+    while (other^.alias <> nil) and (other^.minus = nil) and (other^.value = 0) do other := other^.alias;
+    if y^.kept or other^.kept then more := more or $20;
+    more := more or y^.description;
     table.number(strings_.size, 4);
     table.number(kind, 1);
     table.number(section, 1);

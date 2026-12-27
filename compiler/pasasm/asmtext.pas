@@ -91,7 +91,7 @@ function assemble(const source, output: string): LongInt;
 
 implementation
 
-uses Strings;
+uses {$ifdef unix} BaseUnix, {$endif} Strings;
 
 type
   { .macro }
@@ -223,7 +223,8 @@ end;
 function ending: Boolean;
 begin
   blanks;
-  Result := (p^ in [#0, #10, ';']) or comment;
+  { Apple has %% where others have a semicolon }
+  Result := (p^ in [#0, #10, ';']) or (p^ = '%') and (p[1] = '%') and (target = MACHO) or comment;
 end;
 
 function accept(c: Char): Boolean;
@@ -422,6 +423,7 @@ begin
 end;
 
 { which operator is this, and how strongly does it bind? }
+{ Apple's assembler has an order of its own }
 function operator_(out strength, len: LongInt): Char;
 begin
   blanks;
@@ -431,7 +433,7 @@ begin
   case p^ of
     '*': strength := 6;
     '/': if not comment then strength := 6;
-    '%': if not (p[1] in ['a'..'z']) then strength := 6;
+    '%': if not (p[1] in ['a'..'z', '%']) then strength := 6;
     '|':
       if p[1] = '|' then begin Result := 'o'; strength := 1; len := 2; end
       else strength := 5;
@@ -450,6 +452,13 @@ begin
         else if p[1] = '=' then begin len := 2; if p^ = '<' then Result := '{' else Result := '}'; end;
       end;
   end;
+  if target = MACHO then
+    case Result of
+      'o', 'a': strength := 1;
+      '|', '&', '^': if strength > 0 then strength := 2;
+      'l', 'r': strength := 4;
+      '+', '-': strength := 5;
+    end;
 end;
 
 { terms with operators between them that bind at least so strongly }
@@ -462,7 +471,7 @@ begin
     if (strength = 0) or (strength < least) then Exit;
     Inc(p, len);
     operation(strength + 1, b);
-    if strength = 4 then
+    if c in ['+', '-'] then
     begin
       join(e, b, c = '-');
       Continue;
@@ -600,7 +609,25 @@ begin
         'r': emit(13, 1);
         'b': emit(8, 1);
         'f': emit(12, 1);
-      else emit(Ord(p^), 1);
+        '\', '"', '''', '/': emit(Ord(p^), 1);
+        'x', 'X':
+          begin
+            { as many digits as there are; the last two count }
+            n := 0;
+            i := 0;
+            Inc(p);
+            while p^ in ['0'..'9', 'a'..'f', 'A'..'F'] do
+            begin
+              n := (n shl 4) and 255;
+              if p^ <= '9' then n := n or (Ord(p^) - 48) else n := n or ((Ord(p^) and 15) + 9);
+              Inc(p);
+              Inc(i);
+            end;
+            if i = 0 then error('digits are expected after \x');
+            emit(n, 1);
+            Continue;
+          end;
+      else error('unknown sign \' + p^ + ' in a string');
       end;
       Inc(p);
     end;
@@ -631,12 +658,26 @@ begin
         'a': flags := flags or SHF_ALLOC;
         'w': flags := flags or SHF_WRITE;
         'x': flags := flags or SHF_EXEC;
+        'T': flags := flags or SHF_TLS;
+        { the linker could keep only one of the same strings or numbers; it
+          is right without that, too }
+        'M', 'S': ;
+      else error('the flag ' + s[i] + ' of a section is not possible here');
       end;
     if accept(',') then
     begin
       blanks;
       if p^ in ['@', '%'] then Inc(p);
-      if name_ = 'nobits' then kind := SHT_NOBITS else kind := SHT_PROGBITS;
+      s := name_;
+      case s of
+        'progbits': kind := SHT_PROGBITS;
+        'nobits': kind := SHT_NOBITS;
+        'note': kind := SHT_NOTE;
+        'init_array': kind := SHT_INIT_ARRAY;
+        'fini_array': kind := SHT_FINI_ARRAY;
+        'preinit_array': kind := SHT_PREINIT_ARRAY;
+      else error('unknown type of section ' + s);
+      end;
       while not ending do Inc(p);
     end;
   end;
@@ -897,6 +938,14 @@ end;
 
 { ---- what macOS has instead ---- }
 
+{ 13, 2, 1 as $000D0201 }
+function version: LongInt;
+begin
+  Result := LongInt(constant and $FFFF) shl 16;
+  if accept(',') then Result := Result or LongInt(constant and 255) shl 8;
+  if accept(',') then Result := Result or LongInt(constant and 255);
+end;
+
 { False if it is a directive that both have }
 function apple(const d: string): Boolean;
 var y: PSymbol; segment, name: string; n: Int64; size: LongInt;
@@ -945,8 +994,49 @@ begin
         y^.weak := True;
         if d = '.weak_reference' then y^.global := True;
       until not accept(',');
-    '.no_dead_strip', '.reference':
-      repeat symbol_^.kept := True; until not accept(',');
+    '.no_dead_strip', '.reference', '.lazy_reference':
+      repeat
+        y := symbol_;
+        y^.kept := True;
+        y^.used := True;
+        if d = '.lazy_reference' then y^.description := 1;
+      until not accept(',');
+    '.desc':
+      begin
+        y := symbol_;
+        expect(',');
+        y^.description := constant and $FFFF;
+        y^.used := True;
+      end;
+    '.build_version':
+      begin
+        name := LowerCase(piece);
+        expect(',');
+        size := High(PLATFORMS);
+        while (size >= 0) and (PLATFORMS[size].name <> name) do Dec(size);
+        if size < 0 then error('unknown platform ' + name) else obj.platform := PLATFORMS[size].number;
+        obj.minimum := version;
+        if lowered = 'sdk_version' then
+        begin
+          Inc(p, 11);
+          obj.sdk := version;
+        end;
+      end;
+    '.macosx_version_min', '.ios_version_min', '.tvos_version_min', '.watchos_version_min':
+      begin
+        case d of
+          '.macosx_version_min': obj.platform := PLATFORM_MACOS;
+          '.ios_version_min': obj.platform := PLATFORM_IOS;
+          '.tvos_version_min': obj.platform := 3;
+        else obj.platform := 4;
+        end;
+        obj.minimum := version;
+        if lowered = 'sdk_version' then
+        begin
+          Inc(p, 11);
+          obj.sdk := version;
+        end;
+      end;
     '.indirect_symbol': obj.indirect(symbol_);
     '.subsections_via_symbols': obj.subsections := True;
     '.data_region':
@@ -961,9 +1051,37 @@ begin
         end;
       end;
     '.end_data_region': obj.endregion;
-    '.build_version', '.macosx_version_min', '.desc', '.lazy_reference', '.linker_option', '.loh': rest;
+    '.linker_option', '.loh': rest;
   else Result := False;
   end;
+end;
+
+{ make y what comes; reminding: with .set, not = }
+procedure assignment(y: PSymbol; reminding: Boolean);
+var e: TExpression;
+begin
+  expression(e);
+  obj.line := line;
+  obj.assign(y, e);
+  { Apple's assembler keeps what is no other name for a symbol }
+  if (target = MACHO) and reminding and ((e.symbol = nil) or (e.minus <> nil) or (e.add <> 0)) then y^.kept := True;
+end;
+
+{ how far, with what, and at most how much; the last two need not be there }
+procedure alignment(inbytes: Boolean);
+var n, fill, most: LongInt;
+begin
+  n := constant;
+  if not inbytes then n := 1 shl (n and 31);
+  fill := -1;
+  most := 0;
+  if accept(',') then
+  begin
+    blanks;
+    if p^ <> ',' then fill := constant and 255;
+    if accept(',') then most := constant;
+  end;
+  obj.align(n, fill, most);
 end;
 
 procedure directive(const d: string);
@@ -999,15 +1117,19 @@ begin
         v := 0;
         if accept(',') then size := constant;
         if accept(',') then v := constant;
-        while n > 0 do begin emit(v, size); Dec(n); end;
+        if size < 0 then error('a size cannot be negative');
+        { as others do: at most 8 bytes, of which only 4 hold the number }
+        if size > 8 then size := 8;
+        while n > 0 do
+        begin
+          if size > 4 then begin emit(v and $FFFFFFFF, 4); emit(0, size - 4); end
+          else emit(v, size);
+          Dec(n);
+        end;
       end;
-    '.balign': begin align(constant); rest; end;
-    '.p2align': begin align(1 shl (constant and 31)); rest; end;
-    '.align':
-      begin
-        if processor.aligninbytes then align(constant) else align(1 shl (constant and 31));
-        rest;
-      end;
+    '.balign': alignment(True);
+    '.p2align': alignment(False);
+    '.align': alignment(processor.aligninbytes);
     '.org': space(constant - current^.size, 0);
     '.if', '.ifne', '.ifeq', '.ifgt', '.ifge', '.iflt', '.ifle', '.ifdef', '.ifndef': ifline(d);
     '.else', '.elseif': skipcondition(True);
@@ -1031,8 +1153,21 @@ begin
       repeat symbol_^.global := True; until not accept(',');
     '.weak':
       repeat y := symbol_; y^.global := True; y^.weak := True; until not accept(',');
+    '.hidden', '.internal':
+      repeat symbol_^.hidden := True; until not accept(',');
     '.local':
-      repeat symbol_^.global := False; until not accept(',');
+      repeat
+        y := symbol_;
+        y^.global := False;
+        y^.secret := True;
+        { one that .comm has already asked for }
+        if y^.common then
+        begin
+          y^.common := False;
+          obj.line := line;
+          obj.reserve(y, '__DATA', '.bss', y^.size, y^.value);
+        end;
+      until not accept(',');
     '.type':
       begin
         y := symbol_;
@@ -1055,8 +1190,7 @@ begin
       begin
         y := symbol_;
         expect(',');
-        expression(e);
-        obj.assign(y, e);
+        assignment(y, True);
       end;
     '.comm', '.lcomm':
       begin
@@ -1067,7 +1201,7 @@ begin
         if target = MACHO then size := 0;
         if accept(',') then size := constant;
         if target = MACHO then size := 1 shl (size and 31);
-        if d = '.comm' then
+        if (d = '.comm') and not y^.secret then
         begin
           y^.global := True;
           y^.common := True;
@@ -1081,7 +1215,7 @@ begin
           obj.reserve(y, '__DATA', '.bss', n, size);
         end;
       end;
-    '.file', '.ident', '.loc', '.hidden', '.protected', '.internal', '.arch', '.arch_extension', '.cpu',
+    '.file', '.ident', '.loc', '.arch', '.arch_extension', '.cpu',
     '.end', '.ltorg', '.pool', '.title': rest;
   else
     if (processor.directive <> nil) and processor.directive(d) then Exit;
@@ -1093,7 +1227,7 @@ end;
 { ---- the lines ---- }
 
 procedure statement;
-var start, q: PChar; len, n: LongInt; m: ShortString;
+var y: PSymbol; start, q: PChar; len, n: LongInt; m: ShortString;
 begin
   repeat
     if ending then begin rest; Exit; end;
@@ -1112,7 +1246,8 @@ begin
     if start^ in ['0'..'9'] then
     begin
       n := Ord(start^) - 48;
-      if (len = 2) and (start[1] in ['0'..'9']) then n := n * 10 + Ord(start[1]) - 48;
+      if (len = 2) and (start[1] in ['0'..'9']) then n := n * 10 + Ord(start[1]) - 48
+      else if len > 1 then begin error('a label that is a number can have two digits'); n := 0; end;
       Inc(counts[n]);
       define(numbered(n, counts[n]));
     end
@@ -1121,9 +1256,11 @@ begin
   { name = value is .set }
   if (p^ = '=') and (p[1] <> '=') then
   begin
-    p^ := ',';
     p := q;
-    directive('.set');
+    y := symbol_;
+    expect('=');
+    assignment(y, False);
+    if not ending then error('there is more on the line than expected');
     rest;
     Exit;
   end;
@@ -1153,10 +1290,24 @@ begin
       if depth = 0 then Inc(line);
       Inc(p);
     end
-    else if p^ = ';' then Inc(p);
+    else if p^ = ';' then Inc(p)
+    else if p^ = '%' then Inc(p, 2);
   end;
   Dec(depth);
   p := back;
+end;
+
+{ remove what cannot be used, but not /dev/null and the like }
+procedure discard(var f: File; const name: string);
+{$ifdef unix}
+var info: Stat;
+begin
+  if (fpStat(name, info) <> 0) or not fpS_ISREG(info.st_mode) then Exit;
+{$else}
+begin
+{$endif}
+  {$I-} Erase(f); {$I+}
+  if IOResult <> 0 then ;
 end;
 
 function assemble(const source, output: string): LongInt;
@@ -1189,12 +1340,17 @@ begin
     FileMode := 2;
     {$I-}
     Rewrite(f, 1);
-    if IOResult = 0 then
+    size := IOResult;
+    if size = 0 then
     begin
       BlockWrite(f, obj.output.data^, obj.output.size);
+      size := IOResult;
       Close(f);
+      if IOResult <> 0 then size := 1;
+      { half a file is worse than none }
+      if size <> 0 then discard(f, output);
     end;
-    if IOResult <> 0 then
+    if size <> 0 then
     begin
       WriteLn(StdErr, 'as: cannot write ', output);
       Halt(1);
@@ -1203,8 +1359,7 @@ begin
   end
   else
   begin
-    {$I-} Erase(f); {$I+}
-    if IOResult <> 0 then ;
+    discard(f, output);
   end;
   Result := errors;
   obj.Free;

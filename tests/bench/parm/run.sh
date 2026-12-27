@@ -16,7 +16,7 @@ mkdir -p "$4"; WORK=$(cd "$4" && pwd); REPS=${5:-5}
 OUT=$WORK/out; mkdir -p "$OUT"
 
 case $(uname -m) in
-  arm64|aarch64) CPU=aarch64; PPC=ppca64; CPUDIRS="-Fuarmgen";;
+  arm64|aarch64) CPU=aarch64; PPC=ppca64; CPUDIRS="-Fuarmgen -Fupasasm";;
   x86_64) CPU=x86_64; PPC=ppcx64; CPUDIRS="-Fux86 -Fix86";;
   *) echo "unsupported processor"; exit 1;;
 esac

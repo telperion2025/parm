@@ -96,7 +96,7 @@ begin
     o.kind := oVector;
     Exit;
   end;
-  if s[1] in ['x', 'w'] then n := digits(s, 2, 30) else n := digits(s, 2, 31);
+  n := digits(s, 2, 31);
   if n < 0 then Exit(False);
   o.reg := n;
   case s[1] of
@@ -235,6 +235,7 @@ begin
         if s <> 'lsl' then o.extend := extendname(s);
         if o.extend < 0 then begin error('''' + s + ''' is not expected here'); o.extend := 3; end;
         amount(o);
+        if (s = 'lsl') and not o.given then error('how far to shift is expected');
       end;
       if (r.bits = 64) <> (o.extend and 3 = 3) then error('the register does not fit the extension');
     end
@@ -271,6 +272,7 @@ begin
         Inc(p, Length(s));
         if not register_(s, r) or (r.kind <> oVector) or (r.size <> o.size) or (r.full <> o.full) then error('a vector register is expected');
         n := (r.reg - o.reg) and 31 + 1;
+        if n = 1 then error('from one register to the same is no list');
       end;
     end
     else
@@ -288,8 +290,24 @@ begin
   lane(o);
 end;
 
+{ 1.5 or 1e3, for the floating-point instructions; False if it is another number }
+function fractional(var o: TOperand): Boolean;
+var q: PChar; t: string; code: LongInt;
+begin
+  q := p;
+  while q^ in ['0'..'9', '-', '+'] do Inc(q);
+  Result := (q > p) and ((q^ = '.') and (q[1] in ['0'..'9']) or (q^ in ['e', 'E'])) and not (p[1] in ['x', 'X']);
+  if not Result then Exit;
+  while q^ in ['0'..'9', '-', '+', '.', 'e', 'E'] do Inc(q);
+  SetString(t, p, q - p);
+  Val(t, o.float, code);
+  if code <> 0 then error(t + ' is not a number');
+  p := q;
+  o.kind := oFloat;
+end;
+
 procedure operand(var o: TOperand; out e: TExpression);
-var s: ShortString; r: TOperand; q: PChar; code: LongInt; t: string;
+var s: ShortString; r: TOperand; code: LongInt;
 begin
   blanks;
   clear(o);
@@ -306,23 +324,12 @@ begin
         expression(e);
         Exit;
       end;
-    '#':
+    '#', '-', '0'..'9':
       begin
-        Inc(p);
+        if p^ = '#' then Inc(p);
         blanks;
-        { 1.5 is for the floating-point instructions }
-        q := p;
-        while q^ in ['0'..'9', '-', '+'] do Inc(q);
-        if (q^ = '.') or ((q^ in ['e', 'E']) and (q > p) and (p[1] <> 'x')) then
-        begin
-          while q^ in ['0'..'9', '-', '+', '.', 'e', 'E'] do Inc(q);
-          SetString(t, p, q - p);
-          Val(t, o.float, code);
-          if code <> 0 then error(t + ' is not a number');
-          p := q;
-          o.kind := oFloat;
-          Exit;
-        end;
+        if fractional(o) then Exit;
+        o.raw := (p^ = '0') and (p[1] in ['x', 'X']);
       end;
     'a'..'z', 'A'..'Z':
       begin
@@ -366,7 +373,7 @@ end;
 { ---- instructions ---- }
 
 procedure instruction(const m: ShortString);
-var number: LongInt; code: TCode; why: ShortString; w: LongWord;
+var i, number: LongInt; code: TCode; why: ShortString; w: LongWord;
 begin
   ops := 0;
   literal := -1;
@@ -385,11 +392,15 @@ begin
       operand(op[ops], values[ops]);
       Inc(ops);
     until not accept(',') or (ops > High(op));
+  for i := 0 to ops - 1 do
+    if (op[i].kind = oMemory) and op[i].before and not op[i].given and (op[i].index < 0) and (m <> 'ldraa') and (m <> 'ldrab') then
+      error('how far to go is expected before the ]');
   w := 0;
   if encode(number, @op, ops, code, why) then
   begin
     w := code.word;
-    if (literal >= 0) and (code.fixup = R_LDPREL19) then
+    if (literal >= 0) and (op[0].kind <> oReg) then error('=value is only possible with a general register')
+    else if (literal >= 0) and (code.fixup = R_LDPREL19) then
     begin
       { from a place at the end of the section, which holds the value }
       SetLength(literals, Length(literals) + 1);

@@ -47,6 +47,7 @@ type
     number: Int64;              { a number, an address's offset, a shift's amount }
     given: Boolean;             { the amount was written, even if it is 0 }
     float: Double;
+    raw: Boolean;               { the number was written as 0x..: for fmov it is then the bits }
     modifier: TModifier;
     symbolic: Boolean;          { number is not all: a symbol belongs to it }
     index, extend: LongInt;     { the register in an address, or -1 }
@@ -96,8 +97,9 @@ type
     fBranch, fBranchIf, fBranchZero, fBranchBit, fBranchReg, fBranchSigned, fReturn, fAddress, fPage,
     { memory }
     fLoad, fSized, fPrefetch, fPair, fExclusive, fExclusiveSize, fExclusivePair, fAtomic, fAtomicStore, fSwap, fSwapPair, fLoadSigned,
+    fRelease,
     { system }
-    fPlain, fNumber16, fHint, fBarrier, fClearEx, fFromSystem, fToSystem, fUpkeep, fPointer1, fPointer2, fPointerZero, fPointerGeneric,
+    fPlain, fSync, fTarget, fRestrict, fSystem, fSystemLoad, fFlags, fFlagsRotate, fNumber16, fHint, fBarrier, fClearEx, fFromSystem, fToSystem, fUpkeep, fPointer1, fPointer2, fPointerZero, fPointerGeneric,
     { floating point }
     fFloat1, fFloat2, fFloat3, fFloatCompare, fFloatCondCompare, fFloatSelect, fFloatMove, fFloatConvert,
     fToInt, fFromInt, fToIntExact,
@@ -106,6 +108,7 @@ type
     fZeroF, fZeroFScalar, fDifferent, fDifferentScalar, fWide, fNarrow3, fNarrow, fNarrowScalar, fPairLong, fShiftLong,
     fConvertLong, fConvertNarrow, fConvertOdd, fConvertOddScalar, fAcross, fAcrossLong, fAcrossF, fPairScalar, fPairScalarF,
     fItem, fItemScalar, fItemF, fItemFScalar, fItemLong, fItemLongScalar, fDot, fDotItem,
+    fTurned, fTurnedScalar, fTurnedF, fTurnedFScalar,           { with the last two the other way round }
     fShiftLeft, fShiftLeftScalar, fShiftRight, fShiftRightScalar, fShiftNarrow, fShiftNarrowScalar, fShiftWiden, fWiden,
     fFixed, fFixedScalar, fBitwise, fBitwiseNumber, fNot, fPermute, fExtractBytes, fTable,
     fDupItem, fDupReg, fDupScalar, fInsertReg, fInsertItem, fToReg, fMoveVector, fVectorNumber, fVectorFloat,
@@ -335,6 +338,18 @@ begin
   if op[i].modifier <> mNone then bad('a label is expected');
 end;
 
+{ the bits for operand i, where to go or to load from. It can also be a number,
+  the distance }
+function place(kind, i: LongInt): LongWord;
+begin
+  Result := 0;
+  if is_(i, oNumber) and not op[i].symbolic then
+  begin
+    if reach(kind, @Result, op[i].number) <> 1 then bad('it cannot go that far');
+  end
+  else if target(i) then later(kind, i);
+end;
+
 { the arrangement of operand i, if it is among sizes }
 function arranged(i: LongInt; sizes: LongWord): Boolean;
 begin
@@ -435,7 +450,10 @@ begin
         mTlvLo12: later(R_TLVLO12, first);
       else bad('only the place within a page is possible here');
       end;
-      if ops > first + 1 then misfit := True;
+      if ops > first + 1 then
+        if not is_(first + 1, oShift) or (op[first + 1].reg <> 0) then misfit := True
+        else if op[first + 1].number = 12 then w := w or $400000
+        else if op[first + 1].number <> 0 then bad('only a shift by 12 is possible');
       put(w or $11000000);
       Exit;
     end;
@@ -476,7 +494,8 @@ begin
     if amount > 4 then bad('the shift is out of range');
     { with x registers the last may be a w one }
     if (sf = 0) and (op[first].bits <> 32) then bad('the registers are not equally wide');
-    if (sf <> 0) and ((op[first].bits = 64) <> ((w shr 13) and 3 = 3)) then bad('the register does not fit the extension');
+    if (sf <> 0) and ((op[first].bits = 64) <> ((w shr 13) and 3 = 3)) and
+      ((op[first].bits = 64) or (code and $20000000 = 0) or not is_(first + 1, oExtend)) then bad('the register does not fit the extension');
     put(w or $0B200000 or (amount shl 10));
     Exit;
   end;
@@ -528,7 +547,7 @@ begin
   end;
   count(first + 1);
   v := num(first, Low(Int64), High(Int64));
-  if (bits = 32) and not fits32(v) then bad('the number is out of range');
+  if (bits = 32) and (QWord(v) shr 32 <> 0) and (QWord(v) shr 32 <> $FFFFFFFF) then bad('the number is out of range');
   if code and $200000 <> 0 then v := not v;
   if not pattern(QWord(v), bits, c) then bad('this number does not fit in an instruction');
   put(w or $12000000 or (c shl 10));
@@ -586,10 +605,11 @@ begin
   count(2);
   if not is_(1, oReg) then begin misfit := True; Exit; end;
   if op[1].sp then bad('the stack pointer cannot be used here');
-  if (op[1].bits = 64) and ((op[0].bits = 32) or (last = 31)) then
-    if last = 31 then bad('a 32-bit register is expected') else bad('the registers are not equally wide');
-  if (last = 31) and (code = 0) then regof(0, 64);
-  bitfield(code, wide(0), reg(0), op[1].reg, 0, last);
+  if (op[1].bits = 64) and ((op[0].bits = 32) or (code = 2) and (last <> 31)) then bad('a 32-bit register is expected');
+  if last = 31 then regof(0, 64);
+  { what these leave in the lower half is all there is }
+  if (code = 2) and (last <> 31) then bitfield(code, 0, reg(0), op[1].reg, 0, last)
+  else bitfield(code, wide(0), reg(0), op[1].reg, 0, last);
 end;
 
 { movn, movz, movk }
@@ -698,11 +718,12 @@ end;
 procedure transfer(size, opc, v, rt: LongWord; scale: LongInt; how: LongInt);
 var w: LongWord; offset: Int64;
 begin
-  if is_(1, oSymbol) or is_(1, oName) then
+  if is_(1, oSymbol) or is_(1, oName) or is_(1, oNumber) then
   begin
     { from a place near by }
     count(2);
-    if (opc = 0) or (how <> 0) then begin misfit := True; Exit; end;
+    { stores cannot do that; the one of a q register has 2 here }
+    if (opc = 0) or (v <> 0) and (opc = 2) or (how <> 0) then begin misfit := True; Exit; end;
     if v <> 0 then
     begin
       if scale < 2 then bad('a register of another size is expected');
@@ -713,9 +734,7 @@ begin
     if (size = 3) and (opc = 2) and (v = 0) then w := $C0000000
     else if (size = 2) and (opc = 2) and (v = 0) then w := $80000000
     else if (size < 2) and (v = 0) then misfit := True;
-    if op[1].modifier <> mNone then bad('a label is expected');
-    later(R_LDPREL19, 1);
-    put($18000000 or w or (v shl 26) or rt);
+    put($18000000 or w or (v shl 26) or rt or place(R_LDPREL19, 1));
     Exit;
   end;
   if not is_(1, oMemory) then begin misfit := True; Exit; end;
@@ -814,12 +833,14 @@ begin
       'pst': kind := 16;
     else bad('unknown hint ' + s);
     end;
-    case Copy(s, 4, 2) of
-      'l1': ;
-      'l2': kind := kind or 2;
-      'l3': kind := kind or 4;
-    else bad('unknown hint ' + s);
-    end;
+    if Copy(s, 4, 3) = 'slc' then begin kind := kind or 6; Delete(s, 4, 1); end
+    else
+      case Copy(s, 4, 2) of
+        'l1': ;
+        'l2': kind := kind or 2;
+        'l3': kind := kind or 4;
+      else bad('unknown hint ' + s);
+      end;
     case Copy(s, 6, 31) of
       'keep': ;
       'strm': kind := kind or 1;
@@ -975,8 +996,10 @@ end;
 { ---- the system ---- }
 
 { which system register: op0 (less 2), op1, CRn, CRm, op2 as in the instruction }
+{$I armregs.inc}
+
 function sysreg(i: LongInt): LongWord;
-var a: array[1..5] of LongWord; k, n: LongInt; s: ShortString;
+var a: array[1..5] of LongWord; k, n, low_, high_: LongInt; s: ShortString;
 
   function code(o0, o1, cn, cm, o2: LongWord): LongWord;
   begin
@@ -987,68 +1010,14 @@ begin
   Result := 0;
   if not is_(i, oName) then begin misfit := True; Exit; end;
   s := op[i].name;
-  case s of
-    'nzcv': Exit(code(3, 3, 4, 2, 0));
-    'fpcr': Exit(code(3, 3, 4, 4, 0));
-    'fpsr': Exit(code(3, 3, 4, 4, 1));
-    'tpidr_el0': Exit(code(3, 3, 13, 0, 2));
-    'tpidrro_el0': Exit(code(3, 3, 13, 0, 3));
-    'cntfrq_el0': Exit(code(3, 3, 14, 0, 0));
-    'cntpct_el0': Exit(code(3, 3, 14, 0, 1));
-    'cntvct_el0': Exit(code(3, 3, 14, 0, 2));
-    'ctr_el0': Exit(code(3, 3, 0, 0, 1));
-    'dczid_el0': Exit(code(3, 3, 0, 0, 7));
-    'rndr': Exit(code(3, 3, 2, 4, 0));
-    'rndrrs': Exit(code(3, 3, 2, 4, 1));
-    'dit': Exit(code(3, 3, 4, 2, 5));
-    'pmccntr_el0': Exit(code(3, 3, 9, 13, 0));
-    'pmcr_el0': Exit(code(3, 3, 9, 12, 0));
-    'daif': Exit(code(3, 3, 4, 2, 1));
-    'currentel': Exit(code(3, 0, 4, 2, 2));
-    'spsel': Exit(code(3, 0, 4, 2, 0));
-    'sp_el0': Exit(code(3, 0, 4, 1, 0));
-    'spsr_el1': Exit(code(3, 0, 4, 0, 0));
-    'elr_el1': Exit(code(3, 0, 4, 0, 1));
-    'midr_el1': Exit(code(3, 0, 0, 0, 0));
-    'mpidr_el1': Exit(code(3, 0, 0, 0, 5));
-    'id_aa64pfr0_el1': Exit(code(3, 0, 0, 4, 0));
-    'id_aa64pfr1_el1': Exit(code(3, 0, 0, 4, 1));
-    'id_aa64dfr0_el1': Exit(code(3, 0, 0, 5, 0));
-    'id_aa64isar0_el1': Exit(code(3, 0, 0, 6, 0));
-    'id_aa64isar1_el1': Exit(code(3, 0, 0, 6, 1));
-    'id_aa64mmfr0_el1': Exit(code(3, 0, 0, 7, 0));
-    'id_aa64mmfr1_el1': Exit(code(3, 0, 0, 7, 1));
-    'id_aa64mmfr2_el1': Exit(code(3, 0, 0, 7, 2));
-    'sctlr_el1': Exit(code(3, 0, 1, 0, 0));
-    'actlr_el1': Exit(code(3, 0, 1, 0, 1));
-    'cpacr_el1': Exit(code(3, 0, 1, 0, 2));
-    'ttbr0_el1': Exit(code(3, 0, 2, 0, 0));
-    'ttbr1_el1': Exit(code(3, 0, 2, 0, 1));
-    'tcr_el1': Exit(code(3, 0, 2, 0, 2));
-    'esr_el1': Exit(code(3, 0, 5, 2, 0));
-    'far_el1': Exit(code(3, 0, 6, 0, 0));
-    'par_el1': Exit(code(3, 0, 7, 4, 0));
-    'mair_el1': Exit(code(3, 0, 10, 2, 0));
-    'vbar_el1': Exit(code(3, 0, 12, 0, 0));
-    'contextidr_el1': Exit(code(3, 0, 13, 0, 1));
-    'tpidr_el1': Exit(code(3, 0, 13, 0, 4));
-    'cntkctl_el1': Exit(code(3, 0, 14, 1, 0));
-    'cntp_tval_el0': Exit(code(3, 3, 14, 2, 0));
-    'cntp_ctl_el0': Exit(code(3, 3, 14, 2, 1));
-    'cntp_cval_el0': Exit(code(3, 3, 14, 2, 2));
-    'cntv_tval_el0': Exit(code(3, 3, 14, 3, 0));
-    'cntv_ctl_el0': Exit(code(3, 3, 14, 3, 1));
-    'cntv_cval_el0': Exit(code(3, 3, 14, 3, 2));
-    'mdscr_el1': Exit(code(2, 0, 0, 2, 2));
-    { of the levels the kernel is begun at }
-    'hcr_el2': Exit(code(3, 4, 1, 1, 0));
-    'cptr_el2': Exit(code(3, 4, 1, 1, 2));
-    'hstr_el2': Exit(code(3, 4, 1, 1, 3));
-    'spsr_el2': Exit(code(3, 4, 4, 0, 0));
-    'elr_el2': Exit(code(3, 4, 4, 0, 1));
-    'cnthctl_el2': Exit(code(3, 4, 14, 1, 0));
-    'cntvoff_el2': Exit(code(3, 4, 14, 0, 3));
-    'sctlr_el2': Exit(code(3, 4, 1, 0, 0));
+  { half of what is left each time }
+  low_ := 0;
+  high_ := High(SYSTEMREGISTERS);
+  while low_ <= high_ do
+  begin
+    k := (low_ + high_) div 2;
+    if SYSTEMREGISTERS[k].name = s then Exit(LongWord(SYSTEMREGISTERS[k].code) shl 5);
+    if SYSTEMREGISTERS[k].name < s then low_ := k + 1 else high_ := k - 1;
   end;
   { s3_3_c4_c2_0 }
   n := 0;
@@ -1059,7 +1028,7 @@ begin
       if (k = 2) or not (s[k - 1] in ['0'..'9']) then Inc(n);
       if n in [1..5] then a[n] := a[n] * 10 + LongWord(Ord(s[k]) - 48);
     end;
-  if (n <> 5) or (s[1] <> 's') or not (a[1] in [2, 3]) or (a[2] > 7) or (a[3] > 15) or (a[4] > 15) or (a[5] > 7) then
+  if (n <> 5) or (s[1] <> 's') or (a[1] > 3) or (a[2] > 7) or (a[3] > 15) or (a[4] > 15) or (a[5] > 7) then
   begin
     bad('unknown system register ' + s);
     Exit;
@@ -1095,87 +1064,6 @@ end;
 procedure upkeep(kind: LongWord);
 const
   KINDS: array[0..3] of string[5] = ('tlbi ', 'ic ', 'dc ', 'at ');
-  { op1, CRn, CRm, op2, as sysreg has them; alone: no register comes with it }
-  OPERATIONS: array[0..78] of record name: string[17]; code: LongWord; alone: Boolean; end = (
-    (name: 'tlbi alle1'; code: $48780; alone: True),
-    (name: 'tlbi alle1is'; code: $48380; alone: True),
-    (name: 'tlbi alle1os'; code: $48180; alone: True),
-    (name: 'tlbi alle2'; code: $48700; alone: True),
-    (name: 'tlbi alle2is'; code: $48300; alone: True),
-    (name: 'tlbi alle2os'; code: $48100; alone: True),
-    (name: 'tlbi alle3'; code: $68700; alone: True),
-    (name: 'tlbi alle3is'; code: $68300; alone: True),
-    (name: 'tlbi alle3os'; code: $68100; alone: True),
-    (name: 'tlbi vmalls12e1'; code: $487C0; alone: True),
-    (name: 'tlbi vmalls12e1is'; code: $483C0; alone: True),
-    (name: 'tlbi vmalls12e1os'; code: $481C0; alone: True),
-    (name: 'tlbi vmalle1'; code: $08700; alone: True),
-    (name: 'tlbi vmalle1is'; code: $08300; alone: True),
-    (name: 'tlbi vmalle1os'; code: $08100; alone: True),
-    (name: 'tlbi vae1'; code: $08720; alone: False),
-    (name: 'tlbi vae1is'; code: $08320; alone: False),
-    (name: 'tlbi vae1os'; code: $08120; alone: False),
-    (name: 'tlbi vale1'; code: $087A0; alone: False),
-    (name: 'tlbi vale1is'; code: $083A0; alone: False),
-    (name: 'tlbi vale1os'; code: $081A0; alone: False),
-    (name: 'tlbi vaae1'; code: $08760; alone: False),
-    (name: 'tlbi vaae1is'; code: $08360; alone: False),
-    (name: 'tlbi vaae1os'; code: $08160; alone: False),
-    (name: 'tlbi vaale1'; code: $087E0; alone: False),
-    (name: 'tlbi vaale1is'; code: $083E0; alone: False),
-    (name: 'tlbi vaale1os'; code: $081E0; alone: False),
-    (name: 'tlbi aside1'; code: $08740; alone: False),
-    (name: 'tlbi aside1is'; code: $08340; alone: False),
-    (name: 'tlbi aside1os'; code: $08140; alone: False),
-    (name: 'tlbi vae2'; code: $48720; alone: False),
-    (name: 'tlbi vae2is'; code: $48320; alone: False),
-    (name: 'tlbi vae2os'; code: $48120; alone: False),
-    (name: 'tlbi vale2'; code: $487A0; alone: False),
-    (name: 'tlbi vale2is'; code: $483A0; alone: False),
-    (name: 'tlbi vale2os'; code: $481A0; alone: False),
-    (name: 'tlbi vae3'; code: $68720; alone: False),
-    (name: 'tlbi vae3is'; code: $68320; alone: False),
-    (name: 'tlbi vae3os'; code: $68120; alone: False),
-    (name: 'tlbi vale3'; code: $687A0; alone: False),
-    (name: 'tlbi vale3is'; code: $683A0; alone: False),
-    (name: 'tlbi vale3os'; code: $681A0; alone: False),
-    (name: 'tlbi ipas2e1'; code: $48420; alone: False),
-    (name: 'tlbi ipas2e1is'; code: $48020; alone: False),
-    (name: 'tlbi ipas2e1os'; code: $48400; alone: False),
-    (name: 'tlbi ipas2le1'; code: $484A0; alone: False),
-    (name: 'tlbi ipas2le1is'; code: $480A0; alone: False),
-    (name: 'tlbi ipas2le1os'; code: $48480; alone: False),
-    (name: 'dc ivac'; code: $07620; alone: False),
-    (name: 'dc isw'; code: $07640; alone: False),
-    (name: 'dc csw'; code: $07A40; alone: False),
-    (name: 'dc cisw'; code: $07E40; alone: False),
-    (name: 'dc cvac'; code: $37A20; alone: False),
-    (name: 'dc cvau'; code: $37B20; alone: False),
-    (name: 'dc cvap'; code: $37C20; alone: False),
-    (name: 'dc cvadp'; code: $37D20; alone: False),
-    (name: 'dc civac'; code: $37E20; alone: False),
-    (name: 'dc zva'; code: $37420; alone: False),
-    (name: 'dc igvac'; code: $07660; alone: False),
-    (name: 'dc cgvac'; code: $37A60; alone: False),
-    (name: 'dc gva'; code: $37460; alone: False),
-    (name: 'dc gzva'; code: $37480; alone: False),
-    (name: 'at s1e1r'; code: $07800; alone: False),
-    (name: 'at s1e1w'; code: $07820; alone: False),
-    (name: 'at s1e0r'; code: $07840; alone: False),
-    (name: 'at s1e0w'; code: $07860; alone: False),
-    (name: 'at s1e2r'; code: $47800; alone: False),
-    (name: 'at s1e2w'; code: $47820; alone: False),
-    (name: 'at s1e3r'; code: $67800; alone: False),
-    (name: 'at s1e3w'; code: $67820; alone: False),
-    (name: 'at s12e1r'; code: $47880; alone: False),
-    (name: 'at s12e1w'; code: $478A0; alone: False),
-    (name: 'at s12e0r'; code: $478C0; alone: False),
-    (name: 'at s12e0w'; code: $478E0; alone: False),
-    (name: 'at s1e1rp'; code: $07900; alone: False),
-    (name: 'at s1e1wp'; code: $07920; alone: False),
-    (name: 'ic iallu'; code: $07500; alone: True),
-    (name: 'ic ialluis'; code: $07100; alone: True),
-    (name: 'ic ivau'; code: $37520; alone: False));
 var i: LongInt; code: LongWord; s: ShortString;
 begin
   if not is_(0, oName) then begin misfit := True; Exit; end;
@@ -1205,6 +1093,10 @@ begin
       'pan': code := $00080;
       'uao': code := $00060;
       'dit': code := $30040;
+      'ssbs': code := $30020;
+      'tco': code := $30080;
+      'allint': code := $10000;
+      'pm': code := $10200;
     else bad(op[0].name + ' cannot be set to a number');
     end;
   put($D500401F or code or (LongWord(num(1, 0, 15)) shl 8));
@@ -1230,6 +1122,7 @@ function fraction(i: LongInt): LongWord;
 var q: QWord; e: LongInt; d: Double;
 begin
   Result := 0;
+  if is_(i, oNumber) and op[i].raw then Exit(num(i, 0, 255));
   if is_(i, oFloat) then d := op[i].float
   else if is_(i, oNumber) and not op[i].symbolic then d := op[i].number
   else begin misfit := True; Exit; end;
@@ -1243,12 +1136,13 @@ end;
 { #0.0, which needs no space in an instruction }
 procedure nought(i: LongInt; float: Boolean);
 begin
-  if float and is_(i, oFloat) then begin if op[i].float <> 0 then bad('only 0 is possible here'); end
+  if float and is_(i, oFloat) then begin if PQWord(@op[i].float)^ <> 0 then bad('only 0 is possible here'); end
   else if is_(i, oNumber) then begin if op[i].symbolic or (op[i].number <> 0) then bad('only 0 is possible here'); end
   else misfit := True;
 end;
 
 procedure floatmove;
+var c: LongWord;
 begin
   count(2);
   if is_(0, oReg) and is_(1, oLane) then
@@ -1270,6 +1164,14 @@ begin
   begin
     if (op[0].bits <> 16) and (op[0].bits <> op[1].bits) then bad('the registers are not equally wide');
     put($1E270000 or wide(1) or ftype(0) or (regof(1, op[1].bits) shl 5) or freg(0));
+  end
+  else if is_(0, oFloatReg) and (is_(1, oFloat) and (PQWord(@op[1].float)^ = 0) or
+    is_(1, oNumber) and not op[1].symbolic and not op[1].raw and (op[1].number = 0)) then
+  begin
+    { 0 is none of the numbers that fit, but the register for zero will do }
+    c := ftype(0);
+    if op[0].bits = 64 then c := c or $80000000;
+    put($1E2703E0 or c or freg(0));
   end
   else if is_(1, oFloatReg) then put($1E204000 or ftype(0) or (freg(1) shl 5) or freg(0))
   else put($1E201000 or ftype(0) or (fraction(1) shl 13) or freg(0));
@@ -1517,8 +1419,37 @@ end;
 
 { ---- the forms ---- }
 
+{ c0 to c15 of sys }
+function control(i: LongInt): LongWord;
+var code: LongInt;
+begin
+  Result := 0;
+  if not is_(i, oName) or (op[i].name = '') or (op[i].name[1] <> 'c') then begin misfit := True; Exit; end;
+  Val(Copy(op[i].name, 2, 31), Result, code);
+  if (code <> 0) or (Result > 15) then begin misfit := True; Result := 0; end;
+end;
+
+{ stlur, ldapur and so on. which 0: registers of 32 and 64 bits, 1: of 32,
+  2: both, but it is where the sign goes, 3: of 64 }
+procedure release(code: LongWord; which: LongInt);
+begin
+  count(2);
+  reg(0);
+  if not is_(1, oMemory) or op[1].before or (op[1].index >= 0) or op[1].symbolic then begin misfit := True; Exit; end;
+  case which of
+    0: if op[0].bits = 64 then code := code or $40000000;
+    1: regof(0, 32);
+    2: if op[0].bits = 64 then code := code or $800000 else code := code or $C00000;
+    3: regof(0, 64);
+  end;
+  if (op[1].number < -256) or (op[1].number > 255) then bad('the number is out of range');
+  put(code or (LongWord(op[1].number and $1FF) shl 12) or (LongWord(op[1].reg) shl 5) or LongWord(op[0].reg));
+end;
+
 procedure tryform(const e: TEntry);
-var c, n, w: LongWord; k: LongInt; b: Boolean;
+const
+  SYNCS: array[1..2] of string[5] = ('csync', 'dsync');
+var c, n, w: LongWord; k: LongInt; b: Boolean; other: TEntry; o: TOperand;
 begin
   c := e.code;
   n := e.sizes;
@@ -1578,25 +1509,32 @@ begin
       end;
     fCrc: crc(c);
     { branches, addresses }
-    fBranch: begin count(1); if target(0) then later(n, 0); put(c); end;
-    fBranchIf: begin count(2); if target(1) then later(R_CONDBR19, 1); put(c or condition(0)); end;
-    fBranchZero: begin count(2); if target(1) then later(R_CONDBR19, 1); put(c or wide(0) or reg(0)); end;
+    fBranch: begin count(1); put(c or place(n, 0)); end;
+    fBranchIf: begin count(2); put(c or place(R_CONDBR19, 1) or condition(0)); end;
+    fBranchZero: begin count(2); put(c or place(R_CONDBR19, 1) or wide(0) or reg(0)); end;
     fBranchBit:
       begin
         count(3);
-        if target(2) then later(R_TSTBR14, 2);
         reg(0);
         { an x register will do for the lower bits, too }
         w := num(1, 0, op[0].bits - 1);
-        put(c or ((w and 32) shl 26) or ((w and 31) shl 19) or LongWord(op[0].reg));
+        put(c or place(R_TSTBR14, 2) or ((w and 32) shl 26) or ((w and 31) shl 19) or LongWord(op[0].reg));
       end;
     fBranchReg: begin count(1); put(c or (regof(0, 64) shl 5)); end;
     fBranchSigned: begin count(2); if not is_(1, oReg) then begin misfit := True; Exit; end; op[1].sp := op[1].sp or (op[1].reg = 31); put(c or (regof(0, 64) shl 5) or regsp(1)); end;
     fReturn: if ops = 0 then put(c or (30 shl 5)) else begin count(1); put(c or (regof(0, 64) shl 5)); end;
-    fAddress: begin count(2); if target(1) then later(R_ADRPREL21, 1); put(c or regof(0, 64)); end;
+    fAddress: begin count(2); put(c or place(R_ADRPREL21, 1) or regof(0, 64)); end;
     fPage:
       begin
         count(2);
+        if is_(1, oNumber) and not op[1].symbolic then
+        begin
+          if op[1].number and 4095 <> 0 then bad('only whole pages are possible here');
+          w := 0;
+          if reach(R_ADRPREL21, @w, SarInt64(op[1].number, 12)) <> 1 then bad('it cannot go that far');
+          put(c or w or regof(0, 64));
+          Exit;
+        end;
         if not is_(1, oSymbol) and not is_(1, oName) then begin misfit := True; Exit; end;
         case op[1].modifier of
           mNone, mPage: later(R_ADRPAGE21, 1);
@@ -1617,8 +1555,49 @@ begin
     fAtomicStore: atomic(c, n, True);
     fSwapPair: swappair(c);
     fLoadSigned: loadsigned(c);
+    fRelease: release(c, n);
     { system }
     fPlain: begin count(0); put(c); end;
+    fSync:
+      begin
+        { the name says nothing new, but has to be there }
+        count(1);
+        if n = 0 then b := is_(0, oReg) and (op[0].reg = 16) and (op[0].bits = 64)
+        else b := is_(0, oName) and (op[0].name = SYNCS[n]);
+        if not b then misfit := True;
+        put(c);
+      end;
+    fTarget:
+      if ops = 0 then put(c)
+      else
+      begin
+        count(1);
+        if not is_(0, oName) then begin misfit := True; Exit; end;
+        case op[0].name of
+          'c': put(c or $40);
+          'j': put(c or $80);
+          'jc': put(c or $C0);
+        else misfit := True;
+        end;
+      end;
+    fRestrict:
+      begin
+        count(2);
+        if not is_(0, oName) or (op[0].name <> 'rctx') then misfit := True;
+        put(c or regof(1, 64));
+      end;
+    fSystem:
+      begin
+        if ops = 4 then w := 31 else begin count(5); w := regof(4, 64); end;
+        put(c or w or (LongWord(num(0, 0, 7)) shl 16) or (control(1) shl 12) or (control(2) shl 8) or (LongWord(num(3, 0, 7)) shl 5));
+      end;
+    fSystemLoad:
+      begin
+        count(5);
+        put(c or regof(0, 64) or (LongWord(num(1, 0, 7)) shl 16) or (control(2) shl 12) or (control(3) shl 8) or (LongWord(num(4, 0, 7)) shl 5));
+      end;
+    fFlags: begin count(1); put(c or (regof(0, 32) shl 5)); end;
+    fFlagsRotate: begin count(3); put(c or (regof(0, 64) shl 5) or (LongWord(num(1, 0, 63)) shl 15) or LongWord(num(2, 0, 15))); end;
     fNumber16: if (ops = 0) and (n = 1) then put(c) else begin count(1); put(c or (LongWord(num(0, 0, 65535)) shl (5 * Ord(n <> 2)))); end;
     fHint: begin count(1); put(c or (LongWord(num(0, 0, 127)) shl 5)); end;
     fBarrier: barrier(c);
@@ -1631,7 +1610,7 @@ begin
     fPointerZero: begin count(1); put(c or (31 shl 5) or regof(0, 64)); end;
     fPointerGeneric: begin count(3); put(c or (regsp(2) shl 16) or (regof(1, 64) shl 5) or regof(0, 64)); end;
     { floating point }
-    fFloat1: begin count(2); put(c or ftype(0) or (freg(1) shl 5) or freg(0)); end;
+    fFloat1: begin count(2); if (n <> 0) and (op[0].bits < 32) then misfit := True; put(c or ftype(0) or (freg(1) shl 5) or freg(0)); end;
     fFloat2: begin count(3); put(c or ftype(0) or dnm(freg(0), freg(1), freg(2))); end;
     fFloat3: begin count(4); put(c or ftype(0) or (freg(3) shl 10) or dnm(freg(0), freg(1), freg(2))); end;
     fFloatCompare:
@@ -1667,6 +1646,24 @@ begin
         count(3);
         k := single_(0, 14);
         put(floats(c, True, k) or $50000000 or dnm(freg(0), freg(1), freg(2)));
+      end;
+    fTurned, fTurnedScalar, fTurnedF, fTurnedFScalar:
+      if ops <> 3 then misfit := True
+      else
+      begin
+        other := e;
+        case e.form of
+          fTurned: other.form := fSame3;
+          fTurnedScalar: other.form := fSame3Scalar;
+          fTurnedF: other.form := fSameF3;
+        else other.form := fSameF3Scalar;
+        end;
+        o := op[1];
+        op[1] := op[2];
+        op[2] := o;
+        tryform(other);
+        op[2] := op[1];
+        op[1] := o;
       end;
     fSame2: begin count(2); if arranged(0, n) then put(c or sized_(0) or dnm(op[0].reg, same(1), 0)); end;
     fSame2Scalar: begin count(2); k := single_(0, n); put(c or $50000000 or (LongWord(k) shl 22) or dnm(freg(0), freg(1), 0)); end;
@@ -1917,7 +1914,7 @@ begin
         if n and (LongWord(1) shl op[1].size) = 0 then begin misfit := True; Exit; end;
         put(c or ((w and $4000) shl 16) or dnm(op[0].reg, op[1].reg, w and 31));
       end;
-    fMoveVector: begin count(2); if arranged(0, BYTES) then put(c or quarter(0) or dnm(op[0].reg, same(1), same(1))); end;
+    fMoveVector: begin count(2); if arranged(0, BHSD or S1D) then put(c or quarter(0) or dnm(op[0].reg, same(1), same(1))); end;
     fVectorNumber: vectornumber(c);
     fVectorFloat:
       begin
@@ -2291,6 +2288,15 @@ begin
   addexclusive('stxr', $08000000, 1);
   addexclusive('stlxr', $08008000, 1);
   add('ldapr', fExclusive, $38BFC000);
+  add('stlur', fRelease, $99000000);
+  add('ldapur', fRelease, $99400000);
+  add('ldapursw', fRelease, $99800000, 3);
+  add('stlurb', fRelease, $19000000, 1);
+  add('ldapurb', fRelease, $19400000, 1);
+  add('ldapursb', fRelease, $19000000, 2);
+  add('stlurh', fRelease, $59000000, 1);
+  add('ldapurh', fRelease, $59400000, 1);
+  add('ldapursh', fRelease, $59000000, 2);
   add('ldaprb', fExclusiveSize, $38BFC000, 4);
   add('ldaprh', fExclusiveSize, $38BFC000, 4 or 16);
   add('ldxp', fExclusivePair, $08600000);
@@ -2328,7 +2334,27 @@ begin
   add('sevl', fPlain, $D50320BF);
   add('csdb', fPlain, $D503229F);
   add('esb', fPlain, $D503221F);
+  add('dgh', fPlain, $D50320DF);
+  add('clrbhb', fPlain, $D50322DF);
+  add('pacm', fPlain, $D50324FF);
+  add('tsb', fSync, $D503225F, 1);
+  add('gcsb', fSync, $D503227F, 2);
+  add('chkfeat', fSync, $D503251F);
+  add('bti', fTarget, $D503241F);
+  add('ssbb', fPlain, $D503309F);
+  add('pssbb', fPlain, $D503349F);
   add('sb', fPlain, $D50330FF);
+  add('xaflag', fPlain, $D500403F);
+  add('axflag', fPlain, $D500405F);
+  add('rmif', fFlagsRotate, $BA000400);
+  add('setf8', fFlags, $3A00080D);
+  add('setf16', fFlags, $3A00480D);
+  add('sys', fSystem, $D5080000);
+  add('sysl', fSystemLoad, $D5280000);
+  add('cfp', fRestrict, $D50B7380);
+  add('dvp', fRestrict, $D50B73A0);
+  add('cosp', fRestrict, $D50B73C0);
+  add('cpp', fRestrict, $D50B73E0);
   add('clrex', fClearEx, $D503305F);
   add('dsb', fBarrier, $D503309F);
   add('dmb', fBarrier, $D50330BF);
@@ -2387,6 +2413,10 @@ begin
   add('frinta', fFloat1, $1E264000);
   add('frintx', fFloat1, $1E274000);
   add('frinti', fFloat1, $1E27C000);
+  add('frint32z', fFloat1, $1E284000, 1);
+  add('frint32x', fFloat1, $1E28C000, 1);
+  add('frint64z', fFloat1, $1E294000, 1);
+  add('frint64x', fFloat1, $1E29C000, 1);
   add('fcvt', fFloatConvert, $1E224000);
   add('fmul', fFloat2, $1E200800);
   add('fdiv', fFloat2, $1E201800);
@@ -2495,6 +2525,23 @@ begin
   add3f('fcmgt', U or HIGH_ or 28 shl 11, True);
   add3f('facgt', U or HIGH_ or 29 shl 11, True);
   add3f('fminp', U or HIGH_ or 30 shl 11, False);
+  { less is greater the other way round }
+  add('cmle', fTurned, SAME3 or 7 shl 11, BHSD);
+  add('cmle', fTurnedScalar, SAME3 or 7 shl 11, XD);
+  add('cmlt', fTurned, SAME3 or 6 shl 11, BHSD);
+  add('cmlt', fTurnedScalar, SAME3 or 6 shl 11, XD);
+  add('cmls', fTurned, SAME3 or U or 7 shl 11, BHSD);
+  add('cmls', fTurnedScalar, SAME3 or U or 7 shl 11, XD);
+  add('cmlo', fTurned, SAME3 or U or 6 shl 11, BHSD);
+  add('cmlo', fTurnedScalar, SAME3 or U or 6 shl 11, XD);
+  add('fcmle', fTurnedF, SAME3 or U or 28 shl 11, HS or S2D);
+  add('fcmle', fTurnedFScalar, SAME3 or U or 28 shl 11);
+  add('fcmlt', fTurnedF, SAME3 or U or HIGH_ or 28 shl 11, HS or S2D);
+  add('fcmlt', fTurnedFScalar, SAME3 or U or HIGH_ or 28 shl 11);
+  add('facle', fTurnedF, SAME3 or U or 29 shl 11, HS or S2D);
+  add('facle', fTurnedFScalar, SAME3 or U or 29 shl 11);
+  add('faclt', fTurnedF, SAME3 or U or HIGH_ or 29 shl 11, HS or S2D);
+  add('faclt', fTurnedFScalar, SAME3 or U or HIGH_ or 29 shl 11);
   { two }
   add2('rev64', 0 shl 12, BHS, 0);
   add2('rev16', 1 shl 12, BYTES, 0);
@@ -2534,6 +2581,10 @@ begin
   add2f('ucvtf', U or 29 shl 12, True);
   add2f('fneg', U or HIGH_ or 15 shl 12, False);
   add2f('frinti', U or HIGH_ or 25 shl 12, False);
+  add('frint32z', fSameF2, MISC or 30 shl 12, WORDS or S2D);
+  add('frint32x', fSameF2, MISC or U or 30 shl 12, WORDS or S2D);
+  add('frint64z', fSameF2, MISC or 31 shl 12, WORDS or S2D);
+  add('frint64x', fSameF2, MISC or U or 31 shl 12, WORDS or S2D);
   add2f('fcvtpu', U or HIGH_ or 26 shl 12, True);
   add2f('fcvtzu', U or HIGH_ or 27 shl 12, True);
   add2f('frsqrte', U or HIGH_ or 29 shl 12, True);
