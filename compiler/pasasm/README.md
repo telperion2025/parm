@@ -1,0 +1,45 @@
+# An assembler in Pascal
+
+This began as the assembler of Gioconda, and is under the MIT licence
+(`LICENSE`), not the compiler's. Nothing in this folder uses the compiler's
+units, so that it can go back there as it is.
+
+| file | what it does |
+| --- | --- |
+| `armcode.pas` | the instructions of 64-bit ARM: from a name and operands to 32 bits |
+| `objfile.pas` | object files: sections, symbols, relocations; written as 64-bit ELF or as Mach-O |
+| `asmtext.pas` | reads the text of an assembler file, for any processor |
+| `asmarm.pas` | the operands of 64-bit ARM in such a text |
+| `as.pas` | the program, `as [-f elf\|macho] [-o file.o] file.s` |
+
+PARM uses only the first two. `compiler/aarch64/agcpumacho.pas`, which is the
+compiler's and under its licence, gives them the instructions directly,
+without writing and reading a text in between. It is what `-Amacho` chooses,
+and usual for macOS when the code is not made by LLVM. `-Aclang` still makes
+clang do it.
+
+`as.pas` here does without Intel's instructions, which stayed in Gioconda:
+
+    fpc -O2 -dONLYARM as.pas
+
+## Is it right?
+
+The measure is clang: the same words, relocations and symbols in the same
+places. Two scripts compare them. They need Python and clang, Apple's or
+another.
+
+    test/instructions.py ./as 1 300000
+    test/objects.py --as ./as some/*.s
+
+The first makes up instructions, the second compares whole files. Files of
+the compiler itself are compared after `-al -Amacho` with
+
+    test/objects.py units/aarch64-darwin/*.s
+
+Three things are different on purpose:
+
+- A distance between two places that the linker may move apart becomes a
+  relocation. clang settles it at once if it can.
+- Code is always aligned to 4 bytes.
+- Some instructions that do something unpredictable, such as `ldp x1,x1,[x2]`,
+  are refused in more cases.

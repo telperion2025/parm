@@ -635,7 +635,7 @@ const
         Cprefix      : '_';
         newline      : #10;
         dirsep       : '/';
-        assem        : as_clang_asdarwin;
+        assem        : as_aarch64_macho;
         assemextern  : as_clang_asdarwin;
         link         : ld_none;
         linkextern   : ld_darwin;

@@ -1,11 +1,12 @@
 { as.pas - the assembler: turns a text of instructions into an object file
   for ld: 64-bit ELF or, for macOS, Mach-O.
 
-    as [-m machine] [-f elf|macho] [-o file.o] file.s
+    as [-m machine] [-f elf|macho] [-e errors] [-o file.o] file.s
 
   The machine is x86_64 or aarch64; without -m it is the one this runs on.
+  After as many errors as -e says, usually 50, it gives up.
   The notation is the GNU assembler's: on Intel, AT&T's. The work is done
-  in lib/asmtext.pas, asmintel.pas and asmarm.pas; with ONLYARM defined it
+  in asmtext.pas, asmintel.pas and asmarm.pas; with ONLYARM defined it
   does without asmintel.
 
   It also runs on other systems, to build Gioconda itself.
@@ -18,7 +19,7 @@ program as_;
 uses {$ifndef ONLYARM} asmintel, {$endif} asmarm, asmtext, objfile;
 
 var
-  i: LongInt; a: string;
+  i, code: LongInt; a: string;
   source: string = '';
   output: string = '';
   format: string = {$ifdef DARWIN} 'macho' {$else} 'elf' {$endif};
@@ -28,10 +29,11 @@ begin
   while i <= ParamCount do
   begin
     a := ParamStr(i);
-    if (a = '-o') or (a = '-m') or (a = '-f') then
+    if (a = '-o') or (a = '-m') or (a = '-f') or (a = '-e') then
     begin
       Inc(i);
-      if a = '-o' then output := ParamStr(i) else if a = '-f' then format := ParamStr(i) else machine := ParamStr(i);
+      if a = '-o' then output := ParamStr(i) else if a = '-f' then format := ParamStr(i)
+      else if a = '-e' then Val(ParamStr(i), patience, code) else machine := ParamStr(i);
     end
     { the other options of GNU's, as Free Pascal gives them, change nothing }
     else if (a <> '') and (a[1] <> '-') then source := a;

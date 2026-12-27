@@ -146,7 +146,11 @@ unit agcpumacho;
       begin
         if s='' then
           internalerror(2026122721);
-        result:=obj.lookup(pchar(@s[1]),length(s));
+        { names of Objective-C methods come with quotes, which are for the text }
+        if (s[1]='"') and (length(s)>2) then
+          result:=obj.lookup(pchar(@s[2]),length(s)-2)
+        else
+          result:=obj.lookup(pchar(@s[1]),length(s));
       end;
 
 

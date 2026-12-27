@@ -4177,6 +4177,7 @@ A*2Aelf_Assemble using internal ELF writer
 a*2Aas_Assemble using GNU AS
 a*2Aas-clang_Assemble using clang for other targets
 a*2Aclang_Assemble using clang for darwin/ios targets
+a*2Amacho_Assemble Mach-O files for darwin/ios targets using internal writer
 P*2Aas_Assemble using GNU AS
 S*2Aas_Assemble using GNU AS
 s*2Aas_Assemble using GNU AS

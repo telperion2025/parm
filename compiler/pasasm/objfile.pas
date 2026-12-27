@@ -62,7 +62,8 @@ type
     name, segment: string;      { the segment is for Mach-O }
     kind, flags: LongWord;      { as in ELF; code has SHF_EXEC in both }
     attributes: LongWord;       { of Mach-O: the type, and others }
-    align, size: LongInt;
+    align: LongInt;
+    size: Int64;
     body, rela: TBuffer;
     index: LongInt;
     address: Int64;             { Mach-O }
@@ -166,7 +167,7 @@ type
     { an instruction of 32 bits }
     procedure code(w: LongWord);
     { n bytes with this value }
-    procedure space(n: LongInt; value: Byte);
+    procedure space(n: Int64; value: Byte);
     procedure align(n: LongInt);
     procedure fix(kind: LongInt; const value: TExpression; ahead: LongInt = 0);
     procedure region(kind: Word);
@@ -180,7 +181,7 @@ type
     { make y another name for e: a number, a place, or a distance }
     procedure assign(y: PSymbol; const e: TExpression);
     { room for something that begins as zeros, in another section }
-    procedure reserve(y: PSymbol; const segment, name: string; size, alignment: LongInt);
+    procedure reserve(y: PSymbol; const segment, name: string; size: Int64; alignment: LongInt);
     { make a number of e now if that can be done }
     procedure settle(var e: TExpression);
 
@@ -439,11 +440,12 @@ begin
   Inc(current^.size, 4);
 end;
 
-procedure TObjectFile.space(n: LongInt; value: Byte);
+procedure TObjectFile.space(n: Int64; value: Byte);
 begin
   if n <= 0 then Exit;
   if current^.kind <> SHT_NOBITS then
   begin
+    if current^.size + n > MaxInt div 4 then begin error('this is too much for one file'); Exit; end;
     current^.body.zero(n);
     if value <> 0 then FillChar(current^.body.data[current^.size], n, value);
   end;
@@ -547,7 +549,7 @@ begin
   y^.value := e.add;
 end;
 
-procedure TObjectFile.reserve(y: PSymbol; const segment, name: string; size, alignment: LongInt);
+procedure TObjectFile.reserve(y: PSymbol; const segment, name: string; size: Int64; alignment: LongInt);
 var back, before: PSection;
 begin
   back := current;
@@ -728,7 +730,7 @@ var
     entry(name, info, section, value, y^.size);
   end;
 
-  procedure header(const name: string; kind, flags: LongInt; offset, size: LongInt; link, info, align, each: LongInt);
+  procedure header(const name: string; kind, flags: LongInt; offset, size: Int64; link, info, align, each: LongInt);
   begin
     headers.number(names.size, 4);
     names.text(name);

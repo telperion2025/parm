@@ -62,7 +62,7 @@ procedure error(const s: string);
 function current: PSection; inline;
 procedure emit(v: Int64; n: LongInt);
 { n bytes with this value }
-procedure space(n: LongInt; value: Byte);
+procedure space(n: Int64; value: Byte);
 procedure align(n: LongInt);
 { a symbol for this very place }
 function here: PSymbol;
@@ -137,7 +137,7 @@ begin
   obj.emit(v, n);
 end;
 
-procedure space(n: LongInt; value: Byte);
+procedure space(n: Int64; value: Byte);
 begin
   obj.space(n, value);
 end;
@@ -899,7 +899,7 @@ end;
 
 { False if it is a directive that both have }
 function apple(const d: string): Boolean;
-var y: PSymbol; segment, name: string; n, size: LongInt;
+var y: PSymbol; segment, name: string; n: Int64; size: LongInt;
 begin
   Result := True;
   if d = '.section' then
@@ -967,7 +967,7 @@ begin
 end;
 
 procedure directive(const d: string);
-var y: PSymbol; e: TExpression; n, size: LongInt; v: Int64; text: PChar;
+var y: PSymbol; e: TExpression; size: LongInt; n, v: Int64; text: PChar;
 begin
   if (target = MACHO) and apple(d) then Exit;
   case d of
@@ -1017,14 +1017,14 @@ begin
     '.macro': macroline;
     '.include':
       begin
-        text := contents(name_, n);
+        text := contents(name_, size);
         run(text);
         FreeMem(text);
       end;
     '.incbin':
       begin
-        text := contents(name_, n);
-        obj.bytes(text^, n);
+        text := contents(name_, size);
+        obj.bytes(text^, size);
         FreeMem(text);
       end;
     '.globl', '.global':
