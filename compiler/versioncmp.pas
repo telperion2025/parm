@@ -38,6 +38,8 @@ interface
       function relationto(major: byte; minor: word; patch: byte): shortint;
       function isvalid: boolean;
       property str: string read fstr;
+      { major shl 24 or minor shl 8 or patch }
+      property num: cardinal read fnum;
      private
       function tonum(major: byte; minor: word; patch: byte): cardinal; inline;
     end;

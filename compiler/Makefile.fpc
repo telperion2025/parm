@@ -466,7 +466,7 @@ endif
 
 # AArch64 specific
 ifeq ($(PPC_TARGET),aarch64)
-override LOCALOPT+=-Fuarmgen -Fupasld
+override LOCALOPT+=-Fuarmgen -Fupasasm -Fupasld
 endif
 
 # i8086 specific

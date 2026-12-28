@@ -61,6 +61,9 @@ implementation
     {$ifndef NOAGCPUGAS}
       ,agcpugas
     {$endif}
+    {$ifndef NOAGCPUMACHO}
+      ,agcpumacho
+    {$endif}
 
 {**************************************
         Assembler Readers

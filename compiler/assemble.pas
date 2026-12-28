@@ -298,6 +298,10 @@ Implementation
         for k:=1 to length(result) do
           if result[k] in [#0..#31,#127..#255] then
             result[k]:='.';
+        { clang continues a comment that ends with a backslash on the next line,
+          and so loses the instruction there }
+        if (result<>'') and (result[length(result)]='\') then
+          result:=result+'.';
       end;
 
 {*****************************************************************************

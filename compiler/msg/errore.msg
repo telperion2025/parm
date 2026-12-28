@@ -3115,7 +3115,7 @@ asmr_e_frame_pseudo_op_with_seh=07153_E_.PUSHNV, .SAVENV, .PARAMS and .NOFRAME c
 #
 # Assembler/binary writers
 #
-# 08040 is the last used one
+# 08041 is the last used one
 #
 asmw_f_too_many_asm_files=08000_F_Too many assembler files
 % With smartlinking enabled, there are too many assembler
@@ -3180,6 +3180,9 @@ asmw_e_rip_cannot_be_encoded=08040_E_Asm: RIP-relative addressing cannot be used
 % Instructions with a sibmem operand (e.g. the AMX instructions TILELOADD and TILESTORED) must be
 % encoded with a SIB byte, and RIP-relative addressing cannot be expressed with a SIB byte. Use a
 % base and/or index register instead.
+asmw_e_cannot_assemble=08041_E_Asm: $1
+% The internal assembler for AArch64 cannot translate an instruction or something else in an assembler block.
+% The message says what is wrong with it.
 #
 # Executing linker/assembler
 #
@@ -4174,6 +4177,7 @@ A*2Aelf_Assemble using internal ELF writer
 a*2Aas_Assemble using GNU AS
 a*2Aas-clang_Assemble using clang for other targets
 a*2Aclang_Assemble using clang for darwin/ios targets
+a*2Amacho_Assemble Mach-O files for darwin/ios targets using internal writer
 P*2Aas_Assemble using GNU AS
 S*2Aas_Assemble using GNU AS
 s*2Aas_Assemble using GNU AS
