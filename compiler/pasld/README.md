@@ -26,8 +26,8 @@ started. This linker is used
 
 Programs that use the C library still need its files (`crt1.o`, `libc.so`
 and so on, on Debian the package `libc6-dev`). Programs that do not, need
-nothing. An assembler is another matter: on Linux PARM writes object files
-for Intel itself, but calls `as` for ARM.
+nothing: PARM writes the object files for Intel and ARM itself too. Only `-Xg`
+(debug information in a file of its own) calls GNU's `objcopy`.
 
 ## By itself
 

@@ -2174,11 +2174,19 @@ implementation
 
     procedure TAppleGNUAssembler.WriteWeakSymbolRef(s: tasmsymbol);
       begin
-        writer.AsmWriteLn(#9'.weak_reference '+s.name);
+        if target_info.system in systems_darwin then
+          writer.AsmWriteLn(#9'.weak_reference '+s.name)
+        else
+          inherited;
       end;
 
     procedure TAppleGNUAssembler.WriteDirectiveName(dir: TAsmDirective);
       begin
+        if not(target_info.system in systems_darwin) then
+          begin
+            inherited;
+            exit;
+          end;
         case dir of
           asd_weak_reference:
             writer.AsmWrite('.weak_reference ');

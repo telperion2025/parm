@@ -21,6 +21,8 @@ str q0, somewhere
 ldr q0, =1
 ldr x0, [x1]!
 b #6
+.uleb128 somewhere
+a: .uleb128 c-a\n.p2align 3\nc: nop
 END
 [ $bad = 0 ] && echo "all refused"
 exit $bad

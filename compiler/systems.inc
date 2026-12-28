@@ -298,6 +298,7 @@
              ,as_m68k_elf32
              ,as_win64_gas
              ,as_aarch64_macho
+             ,as_aarch64_elf64
        );
 
        tlink = (ld_none,
