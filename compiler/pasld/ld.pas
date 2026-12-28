@@ -4,12 +4,16 @@
     ld [-sv] [-o program] [-T script] [-e entry] [-k address] [-Map file]
        file ...
     ld -f linux [options of GNU's linker] file ...
+    ld -f macos [options of Apple's linker] file ...
 
   Without -f, or with -f gioconda, it makes programs for Gioconda (our
   a.out). -k is for a kernel: everything lies from that address on.
   With -f linux it makes programs and shared libraries (-shared) for Linux
   on 64-bit Intel and ARM and understands the usual options of GNU's
   linker; the processor is that of the object files.
+  With -f macos it makes programs, shared libraries (-dylib) and bundles for
+  macOS, also on 64-bit Intel and ARM, and understands the usual options of
+  Apple's linker.
 
   What a debugger wants to know (fpc -g) goes to the end of the program. -s
   leaves it out.
@@ -22,7 +26,8 @@
   the layout is known. Of an archive (.a, see ar) those files are taken that
   have something which is still missing.
 
-  The work is done in linkcore.pas, linkgio.pas and linkelf.pas. It also runs
+  The work is done in linkcore.pas, linkgio.pas, linkelf.pas and
+  linkmac.pas. It also runs
   on other systems, to build Gioconda itself.
 
   Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
@@ -30,7 +35,7 @@ program ld;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}
 
-uses linkcore, linkgio, linkelf;
+uses linkcore, linkgio, linkelf, linkmac;
 
 procedure forgioconda(const args: TNames);
 var i, n: LongInt; a: string; scripts: TNames;
@@ -102,6 +107,7 @@ begin
   case format of
     'gioconda': forgioconda(args);
     'linux': if not linklinux(args) then Halt(1);
+    'macos': if not linkmacos(args) then Halt(1);
   else
     WriteLn(StdErr, 'ld: ', format, ' is not a kind of program it knows');
     Halt(2);

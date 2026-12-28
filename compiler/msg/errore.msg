@@ -4692,8 +4692,8 @@ W*2XlS<x>_LLVM utilities suffix (e.g. -17 in case llvm-mc is called llvm-mc-17)
 **2XLD_Exclude default order of standard libraries
 **2XLO_Define order of library linking
 **2XLL_Link using ld.lld GNU compatible LLVM linker (Linux and some BSD targets, experimental)
-A*2XLP_Link using the linker in the compiler (Linux; default if there is no ld)
-a*2XLP_Link using the linker in the compiler (Linux; default if there is no ld)
+A*2XLP_Link using the linker in the compiler (Linux, macOS; default if there is no ld)
+a*2XLP_Link using the linker in the compiler (Linux, macOS; default if there is no ld)
 **2Xm_Generate link map
 **2XM<x>_Set the name of the 'main' program routine (default is 'main')
 **2Xn_Use target system native linker instead of GNU ld (Solaris, AIX)

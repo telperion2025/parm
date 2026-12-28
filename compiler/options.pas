@@ -4439,7 +4439,8 @@ begin
                        LinkerSetExplicitly:=true;
                      end;
                     'P' :
-                      if (target_info.system in [system_x86_64_linux,system_aarch64_linux]) then
+                      if (target_info.system in [system_x86_64_linux,system_aarch64_linux,
+                                                  system_x86_64_darwin,system_aarch64_darwin]) then
                         begin
                           if UnsetBool(More, j, opt, false) then
                             exclude(init_settings.globalswitches,cs_link_own)
