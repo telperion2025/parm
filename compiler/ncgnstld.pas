@@ -39,6 +39,7 @@ interface
         protected
          nestsym: tsym;
          nestsymderef: tderef;
+         procedure redirect_to_parentfpstruct;
          procedure generate_nested_access(vs: tsym);override;
          function  keep_param_address_in_nested_struct: boolean; virtual;
         public
@@ -86,9 +87,37 @@ implementation
       end;
 
 
-    function tcgnestloadnode.pass_typecheck: tnode;
+    procedure tcgnestloadnode.redirect_to_parentfpstruct;
       var
         nestedvars: tsym;
+      begin
+        { get struct holding all locals accessed by nested routines }
+        nestedvars:=tprocdef(symtable.defowner).parentfpstruct;
+        { don't add the parentfpstruct to itself! }
+        if nestedvars=symtableentry then
+          exit;
+        if not assigned(nestedvars) then
+          begin
+            { create this struct }
+            build_parentfpstruct(tprocdef(symtable.defowner));
+            nestedvars:=tprocdef(symtable.defowner).parentfpstruct;
+          end;
+        {  store result for use in pass_1 }
+        nestsym:=maybe_add_sym_to_parentfpstruct(tprocdef(symtableentry.owner.defowner),symtableentry,resultdef,keep_param_address_in_nested_struct);
+        { left normally holds the parentfp node. If it's not assigned,
+          this is an access to a local variable/para from the routine
+          in which it was actually declared -> redirect to its
+          equivalent in the parentfp struct }
+        if not assigned(left) then
+          begin
+            left:=caddrnode.create_internal(cloadnode.create(tprocdef(symtableentry.owner.defowner).parentfpstruct,tprocdef(symtableentry.owner.defowner).parentfpstruct.owner));
+            include(taddrnode(left).addrnodeflags,anf_typedaddr);
+          end;
+        typecheckpass(left);
+      end;
+
+
+    function tcgnestloadnode.pass_typecheck: tnode;
       begin
         result:=inherited pass_typecheck;
         if assigned(result) or
@@ -111,29 +140,7 @@ implementation
                   tabstractnormalvarsym(symtableentry).inparentfpstruct) and
                    not(nf_internal in flags) then
                 begin
-                  { get struct holding all locals accessed by nested routines }
-                  nestedvars:=tprocdef(symtable.defowner).parentfpstruct;
-                  { don't add the parentfpstruct to itself! }
-                  if nestedvars=symtableentry then
-                    exit;
-                  if not assigned(nestedvars) then
-                    begin
-                      { create this struct }
-                      build_parentfpstruct(tprocdef(symtable.defowner));
-                      nestedvars:=tprocdef(symtable.defowner).parentfpstruct;
-                    end;
-                  {  store result for use in pass_1 }
-                  nestsym:=maybe_add_sym_to_parentfpstruct(tprocdef(symtableentry.owner.defowner),symtableentry,resultdef,keep_param_address_in_nested_struct);
-                  { left normally holds the parentfp node. If it's not assigned,
-                    this is an access to a local variable/para from the routine
-                    in which it was actually declared -> redirect to its
-                    equivalent in the parentfp struct }
-                  if not assigned(left) then
-                    begin
-                      left:=caddrnode.create_internal(cloadnode.create(tprocdef(symtableentry.owner.defowner).parentfpstruct,tprocdef(symtableentry.owner.defowner).parentfpstruct.owner));
-                      include(taddrnode(left).addrnodeflags,anf_typedaddr);
-                    end;
-                  typecheckpass(left);
+                  redirect_to_parentfpstruct;
                 end;
             end;
           else
@@ -154,6 +161,16 @@ implementation
           paravarsym,
           localvarsym :
             begin
+              { the variable may have been moved to the parentfpstruct after this
+                node was typechecked. This happens with the capturer of function
+                references: nested routines only start to access it when the
+                captured variables are converted }
+              if not assigned(left) and
+                 assigned(current_procinfo) and
+                 (symtable.symtabletype in [localsymtable,parasymtable]) and
+                 tabstractnormalvarsym(symtableentry).inparentfpstruct and
+                 not(nf_internal in flags) then
+                redirect_to_parentfpstruct;
               { Nested variable? Then we have to move it to a structure that
                 can be passed by reference to nested routines }
               if assigned(left) and

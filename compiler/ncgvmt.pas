@@ -1312,6 +1312,9 @@ implementation
                       wrapperpd:=create_procdef_alias(pd,tmps,tmps,
                         current_module.localsymtable,_class,
                         tsk_interface_wrapper,wrapperinfo);
+                      { only referenced by its mangled name, avoid a hint that
+                        it's not used }
+                      wrapperpd.procsym.IncRefCount;
                       include(wrapperpd.implprocoptions,pio_thunk);
                     end
                   else

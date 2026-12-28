@@ -192,6 +192,7 @@ implementation
     var
       wrappername: TIDString;
       srsym: tsym;
+      pvtypesym: ttypesym;
       srsymtable: tsymtable;
     begin
       { the copy() is to ensure we don't overflow the maximum identifier length;
@@ -227,7 +228,12 @@ implementation
         begin
           { alias for the type to invoke the procvar, used in the symcreat
             handling of tsk_block_invoke_procvar }
-          result.localst.insertsym(ctypesym.create('__FPC_BLOCK_INVOKE_PV_TYPE',orgpv));
+          pvtypesym:=ctypesym.create('__FPC_BLOCK_INVOKE_PV_TYPE',orgpv);
+          { it's only an alias: don't let it name an anonymous type, as every
+            wrapper has a type with this name }
+          if orgpv.typesym=pvtypesym then
+            orgpv.typesym:=nil;
+          result.localst.insertsym(pvtypesym);
           result.synthetickind:=tsk_block_invoke_procvar;
         end;
     end;

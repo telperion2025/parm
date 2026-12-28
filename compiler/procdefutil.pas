@@ -1226,6 +1226,46 @@ implementation
     end;
 
 
+  { if a parameter has been moved to the parentfpstruct because a nested routine
+    accesses it, remove its initialization; needed if the parameter is removed }
+  procedure remove_parentfp_init(pd:tprocdef;sym:tsym);
+    var
+      prev,
+      next,
+      stmt : tstatementnode;
+      n : tnode;
+    begin
+      if not assigned(pd.parentfpinitblock) then
+        exit;
+      prev:=nil;
+      stmt:=tstatementnode(tblocknode(pd.parentfpinitblock).left);
+      while assigned(stmt) do
+        begin
+          next:=tstatementnode(stmt.right);
+          n:=stmt.left;
+          if n.nodetype=assignn then
+            begin
+              n:=tassignmentnode(n).right;
+              while n.nodetype in [addrn,typeconvn] do
+                n:=tunarynode(n).left;
+              if (n.nodetype=loadn) and
+                  (tloadnode(n).symtableentry=sym) then
+                begin
+                  if assigned(prev) then
+                    prev.right:=next
+                  else
+                    tblocknode(pd.parentfpinitblock).left:=next;
+                  stmt.right:=nil;
+                  stmt.free; // no nil needed
+                  stmt:=prev;
+                end;
+            end;
+          prev:=stmt;
+          stmt:=next;
+        end;
+    end;
+
+
   function capturer_add_anonymous_proc(owner:tprocinfo;pd:tprocdef;out capturer:tsym):tobjectdef;
     var
       capturedef : tobjectdef;
@@ -1312,7 +1352,10 @@ implementation
             end;
           { get rid of the framepointer parameter }
           if assigned(fpsym) then
-            pd.parast.deletesym(fpsym);
+            begin
+              remove_parentfp_init(pd,fpsym);
+              pd.parast.deletesym(fpsym);
+            end;
           outerself:=nil;
           { complain about all symbols that can't be captured and add the symbols
             to this procdefs capturedsyms if it isn't a top level function }
@@ -1363,7 +1406,10 @@ implementation
             end;
           { delete the original self parameter }
           if assigned(selfsym) then
-            pd.parast.deletesym(selfsym);
+            begin
+              remove_parentfp_init(pd,selfsym);
+              pd.parast.deletesym(selfsym);
+            end;
           { note: don't call insert_self_and_vmt_para here, as that is later on
                   done when building the VMT }
         end
@@ -1622,6 +1668,38 @@ implementation
     end;
 
 
+  { The entry code of a nested routine with a capturer loads the capturer of the
+    parent routine (see attach_outer_capturer), but this code is only added when
+    generating the nested routine. If variables accessed by nested routines are
+    moved to a parentfpstruct, this must already be known when generating the
+    parent. So typecheck such loads here already, which moves the variables if
+    necessary. }
+  procedure reference_outer_capturer(pd:tprocdef);
+
+    procedure reference_sym(sym:tabstractvarsym);
+      var
+        n : tnode;
+      begin
+        if not assigned(sym) then
+          internalerror(2026122601);
+        n:=cloadnode.create(sym,sym.owner);
+        typecheckpass(n);
+        n.free;
+      end;
+
+    var
+      outerpd : tprocdef;
+    begin
+      if pd.was_anonymous or
+          (pd.owner.symtabletype<>localsymtable) or
+          not assigned(tobjectdef(get_capturer(pd).vardef).symtable.find(outer_self_field_name)) then
+        exit;
+      outerpd:=tprocdef(pd.owner.defowner);
+      reference_sym(get_capturer(outerpd));
+      reference_sym(get_capturer_alive(outerpd));
+    end;
+
+
   procedure convert_captured_syms(pd:tprocdef;tree:tnode);
 
     function self_tree_for_sym(selfsym:tsym;fieldsym:tsym):tnode;
@@ -1794,6 +1872,9 @@ implementation
       { not required anymore }
       capturedsyms.free;
       capturedsyms := nil;
+
+      if pd.has_capturer then
+        reference_outer_capturer(pd);
 
       if convertarg.mappings.count>0 then
         foreachnodestatic(pm_postprocess,tree,@convert_captured_sym,@convertarg);

@@ -1162,6 +1162,7 @@ implementation
     var
       wrapperinfo: pskpara_interface_wrapper;
       callthroughpd, tmpproc: tprocdef;
+      struct: tobjectdef;
       str: ansistring;
       fileinfo: tfileposinfo;
     begin
@@ -1176,6 +1177,21 @@ implementation
       { now call through to the actual method }
       if pd.returndef<>voidtype then
         str:=str+'result:=';
+      { if a descendant of the class that declares the method also has a method
+        with this name (e.g. an overload with the same parameters but a
+        different result type), select the right one by looking it up in the
+        declaring class }
+      struct:=tobjectdef(pd.struct);
+      while assigned(struct) and
+            (struct<>callthroughpd.struct) and
+            not assigned(struct.symtable.find(callthroughpd.procsym.name)) do
+        struct:=struct.childof;
+      if assigned(struct) and
+         (struct<>callthroughpd.struct) then
+        begin
+          pd.localst.insertsym(ctypesym.create('__FPC_DECLARING_CLASS',callthroughpd.struct));
+          str:=str+'__FPC_DECLARING_CLASS(pointer(self)).';
+        end;
       str:=str+'&'+callthroughpd.procsym.realname+'(';
       addvisibleparameters(str,pd);
       str:=str+') end;';
@@ -2011,9 +2027,10 @@ implementation
           else
             fieldvardef:=vardef;
           result:=cfieldvarsym.create(symrealname,vs_value,fieldvardef,[]);
-          { a local that is an uncounted reference stays one }
+          { a local that is an uncounted or a weak reference stays one }
           if not addrparam and
-             tabstractvarsym(sym).is_unsafe_ref then
+             (tabstractvarsym(sym).is_unsafe_ref or
+              tabstractvarsym(sym).is_weak_ref) then
             trtti_attribute_list.copyandbind(tabstractvarsym(sym).rtti_attribute_list,tfieldvarsym(result).rtti_attribute_list);
           nestedvarsst.insertsym(result);
           trecordsymtable(nestedvarsst).addfield(tfieldvarsym(result),vis_public);
