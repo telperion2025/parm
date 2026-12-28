@@ -252,6 +252,8 @@ interface
          cs_generate_uf2,
 	 { Use ld.lld linker }
          cs_link_lld,
+         { use the linker that is part of the compiler (see pasld), if there is one for the target }
+         cs_link_own,
          { skip a "#!" first line in the main source file }
          cs_skip_shebang
        );

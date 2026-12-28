@@ -52,7 +52,7 @@
     </Target>
     <SearchPaths>
       <IncludeFiles Value="x86_64"/>
-      <OtherUnitFiles Value="llvm;x86_64;x86;systems"/>
+      <OtherUnitFiles Value="llvm;x86_64;x86;pasld;systems"/>
       <UnitOutputDirectory Value="x86_64\lazbuildllvm"/>
     </SearchPaths>
     <Parsing>

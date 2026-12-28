@@ -4410,7 +4410,7 @@ begin
          end;
        'L' : begin  // -XLO is link order -XLA is link alias. -XLD avoids load defaults.
                     // these are not aggregable.
-               if (j=length(more)) or not (more[j+1] in ['O','A','D','L']) then
+               if (j=length(more)) or not (more[j+1] in ['O','A','D','L','P']) then
                  IllegalPara(opt)
                else
                  begin
@@ -4433,10 +4433,26 @@ begin
                         else
                           begin
                             include(init_settings.globalswitches,cs_link_lld);
+                            exclude(init_settings.globalswitches,cs_link_own);
                             include(init_settings.globalswitches,cs_link_extern);
                           end;
                        LinkerSetExplicitly:=true;
-                     end
+                     end;
+                    'P' :
+                      if (target_info.system in [system_x86_64_linux,system_aarch64_linux]) then
+                        begin
+                          if UnsetBool(More, j, opt, false) then
+                            exclude(init_settings.globalswitches,cs_link_own)
+                          else
+                            begin
+                              include(init_settings.globalswitches,cs_link_own);
+                              exclude(init_settings.globalswitches,cs_link_lld);
+                              include(init_settings.globalswitches,cs_link_extern);
+                            end;
+                          LinkerSetExplicitly:=true;
+                        end
+                      else
+                        IgnoredPara('-XLP')
                    else
                      IllegalPara(opt);
                     end; {case}

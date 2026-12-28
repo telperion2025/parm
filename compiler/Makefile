@@ -661,7 +661,7 @@ ifeq ($(PPC_TARGET),i386)
 override LOCALOPT+=-Fux86 -Fix86
 endif
 ifeq ($(PPC_TARGET),x86_64)
-override LOCALOPT+=-Fux86 -Fix86
+override LOCALOPT+=-Fux86 -Fix86 -Fupasld
 endif
 ifeq ($(PPC_TARGET),powerpc)
 override LOCALOPT+=-Fuppcgen
@@ -700,7 +700,7 @@ ifeq ($(PPC_TARGET),jvm)
 override LOCALOPT+=-Fujvm
 endif
 ifeq ($(PPC_TARGET),aarch64)
-override LOCALOPT+=-Fuarmgen -Fupasasm
+override LOCALOPT+=-Fuarmgen -Fupasasm -Fupasld
 endif
 ifeq ($(PPC_TARGET),i8086)
 override LOCALOPT+=-Fux86
