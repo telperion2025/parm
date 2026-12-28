@@ -132,6 +132,7 @@ function _Unwind_GetIP(context:PFPC_Unwind_Context):PtrUInt;cdecl; inline;
 function _Unwind_GetGR(context:PFPC_Unwind_Context; index:cint):PtrUInt;cdecl;external;
 procedure _Unwind_SetGR(context:PFPC_Unwind_Context; index:cint; new_value:PtrUInt);cdecl;external;
 function _Unwind_GetIP(context:PFPC_Unwind_Context):PtrUInt;cdecl;external;
+function _Unwind_GetIPInfo(context:PFPC_Unwind_Context; out ip_before_insn: cint):PtrUInt;cdecl;external;
 procedure _Unwind_SetIP(context:PFPC_Unwind_Context; new_value:PtrUInt);cdecl;external;
 {$endif}
 
@@ -734,6 +735,8 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
     foreign_exception: boolean;
 {$ifdef __ARM_EABI_UNWINDER__}
     actions: FPC_Unwind_Action;
+{$else}
+    ip_before_insn: cint;
 {$endif}
   begin
 {$ifdef __ARM_EABI_UNWINDER__}
@@ -828,8 +831,16 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
         // Parse the LSDA header.
         p:=FPC_psabieh_parse_lsda_header(context,language_specific_data,info);
         info.ttype_base:=FPC_psabieh_base_of_encoded_value(info.ttype_encoding,context);
+{$ifdef __ARM_EABI_UNWINDER__}
         ip:=_Unwind_GetIP(context);
         dec(ip);
+{$else}
+        // The ip is the return address of a call, except if the function got
+        // interrupted by a signal.
+        ip:=_Unwind_GetIPInfo(context,ip_before_insn);
+        if ip_before_insn=0 then
+          dec(ip);
+{$endif}
         landing_pad:=0;
         action_record:=nil;
         handler_switch_value:=0;
@@ -861,10 +872,11 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
           end
         else
           begin
-            // If ip is not present in the table, call terminate.  This is for
-            // a destructor inside a cleanup, or a library routine the compiler
-            // was not expecting to throw.
-            found_type:=found_terminate;
+            // C++ terminates the program if ip is not present in the table,
+            // because the compiler did not expect the code to throw. In Pascal,
+            // signals can raise exceptions anywhere (e.g. a memory access via
+            // a nil pointer after the last try block of a routine).
+            found_type:=found_nothing;
           end;
 {$ifdef excdebug}
         writeln('find_handler: ',found_type);
@@ -950,6 +962,7 @@ function _FPC_psabieh_personality_v0(version: longint; actions: FPC_Unwind_Actio
 procedure FPC_psabieh_ExceptionCleanUp(reason: FPC_Unwind_Reason_Code; exc:PFPC_Unwind_Exception); cdecl;
   var
     ExceptWrapper: PExceptObject;
+    Obj: TObject;
   begin
     // If we haven't been caught by a foreign handler, then this is
     // some sort of unwind error.  In that case just die immediately.
@@ -969,14 +982,95 @@ procedure FPC_psabieh_ExceptionCleanUp(reason: FPC_Unwind_Reason_Code; exc:PFPC_
 {$ifdef excdebug}
         writeln('exception cleanup: deleting wrapper ',hexstr(ExceptWrapper),' and fpc exception ',hexstr(ExceptWrapper^.FObject));
 {$endif}
-    ExceptWrapper^.FObject.free;
-    ExceptWrapper^.FObject:=nil;
+    { the destructor may raise an exception -> free the entry first }
+    Obj:=ExceptWrapper^.FObject;
     if assigned(ExceptWrapper^.frames) then
       freemem(ExceptWrapper^.frames);
     ReleaseExceptEntry(ExceptWrapper);
+    Obj.free;
   end;
 
 function PushExceptObject(Obj : TObject; AnAddr : CodePointer; AFrame : Pointer): PExceptObject; forward;
+procedure FreeReleasedException(obj : TObject); forward;
+
+{ The entries of the exception object stack are in one of two states:
+    * UnwindFrame=nil: the exception is being raised, i.e., it is looking for a
+      handler or running the finally blocks on the way to it. The refcount is
+      the number of times the exception was acquired.
+    * UnwindFrame<>nil: an except block is handling the exception. The refcount
+      is one higher than the number of times the exception was acquired.
+
+  An exception that leaves a finally block that is executed because of another
+  exception, replaces that other exception. The other one is then abandoned:
+  nobody will ever handle it, so its entry has to be removed. }
+
+const
+  FPC_psabieh_being_handled = pointer(1);
+
+{ Remove the entry following aPrev, or the first one if aPrev is nil, from the
+  exception object stack. Returns the exception object if it has to be freed,
+  i.e., if it was not acquired and is not the same as that of aPrev. }
+function FPC_psabieh_remove_entry(aPrev: PExceptObject): TObject;
+  var
+    lEntry: PExceptObject;
+    lRefCount: longint;
+  begin
+    if assigned(aPrev) then
+      begin
+        lEntry:=aPrev^.next;
+        aPrev^.next:=lEntry^.next;
+      end
+    else
+      begin
+        lEntry:=ExceptObjectStack;
+        ExceptObjectStack:=lEntry^.next;
+      end;
+    lRefCount:=lEntry^.refcount;
+    if assigned(lEntry^.UnwindFrame) then
+      dec(lRefCount);
+    if (lRefCount<=0) and
+       (not assigned(aPrev) or
+        (aPrev^.FObject<>lEntry^.FObject)) then
+      result:=lEntry^.FObject
+    else
+      result:=nil;
+    if assigned(lEntry^.frames) then
+      freemem(lEntry^.frames);
+    ReleaseExceptEntry(lEntry);
+  end;
+
+
+{ Remove the abandoned exceptions following aPrev, or at the start if aPrev is
+  nil, up to the first exception that is being handled. }
+procedure FPC_psabieh_remove_abandoned(aPrev: PExceptObject);
+  var
+    lEntry: PExceptObject;
+  begin
+    repeat
+      if assigned(aPrev) then
+        lEntry:=aPrev^.next
+      else
+        lEntry:=ExceptObjectStack;
+      if not assigned(lEntry) or
+         assigned(lEntry^.UnwindFrame) then
+        exit;
+      FreeReleasedException(FPC_psabieh_remove_entry(aPrev));
+    until false;
+  end;
+
+
+{ Called when the exception at the top of the stack leaves a finally block that
+  is executed because of the exception below it. }
+procedure FPC_psabi_leave_finally; compilerproc;
+  var
+    lTop: PExceptObject;
+  begin
+    lTop:=ExceptObjectStack;
+    if assigned(lTop) and
+       assigned(lTop^.next) and
+       not assigned(lTop^.next^.UnwindFrame) then
+      FreeReleasedException(FPC_psabieh_remove_entry(lTop));
+  end;
 
 {$define FPC_SYSTEM_HAS_RAISEEXCEPTION}
 procedure fpc_RaiseException(Obj: TObject; AnAddr: CodePointer; AFrame: Pointer); compilerproc;
@@ -1023,7 +1117,6 @@ function FPC_psabi_begin_catch(exc:PFPC_Unwind_Exception): pointer; compilerproc
   var
     ExceptWrapper: PExceptObject;
     _ExceptObjectStack : PExceptObject;
-    count: longint;
   begin
 {$ifdef excdebug}
     writeln('start begin_catch unwind exception ',hexstr(exc));
@@ -1055,14 +1148,11 @@ function FPC_psabi_begin_catch(exc:PFPC_Unwind_Exception): pointer; compilerproc
 
     ExceptWrapper:=FPC_psabieh_GetExceptionWrapper(exc);
 
-    count:=ExceptWrapper^.refcount;
-    // Count is less than zero if this exception was rethrown from an
-    // immediately enclosing region.
-    if count < 0 then
-      count:=-count+1
-    else
-      inc(count);
-    ExceptWrapper^.refcount:=count;
+    if not assigned(ExceptWrapper^.UnwindFrame) then
+      begin
+        ExceptWrapper^.UnwindFrame:=FPC_psabieh_being_handled;
+        inc(ExceptWrapper^.refcount);
+      end;
 //    globals->uncaughtExceptions -= 1;
     if _ExceptObjectStack<>ExceptWrapper then
       begin
@@ -1071,7 +1161,7 @@ function FPC_psabi_begin_catch(exc:PFPC_Unwind_Exception): pointer; compilerproc
       end;
 
 {$ifdef excdebug}
-    writeln('stop begin_catch for wrapper ',hexstr(ExceptWrapper),' = fpc exc ',hexstr(ExceptWrapper^.FObject),', refcount is now ',count);
+    writeln('stop begin_catch for wrapper ',hexstr(ExceptWrapper),' = fpc exc ',hexstr(ExceptWrapper^.FObject),', refcount is now ',ExceptWrapper^.refcount);
 {$endif}
     result:= ExceptWrapper^.FObject;
 {$ifdef __ARM_EABI_UNWINDER__}
@@ -1086,7 +1176,6 @@ procedure __cxa_end_catch; cdecl; external;
 procedure FPC_psabi_end_catch; cdecl; compilerproc;
   var
     _ExceptObjectStack: PExceptObject;
-    refcount: longint;
   begin
     _ExceptObjectStack:=ExceptObjectStack;
 {$ifdef excdebug}
@@ -1111,39 +1200,23 @@ procedure FPC_psabi_end_catch; cdecl; compilerproc;
         exit;
       end;
 
-    refcount:=_ExceptObjectStack^.refcount;
-{$ifdef excdebug}
-    writeln('middle end_catch for wrapper ',hexstr(_ExceptObjectStack),' = fpc exception ',hexstr(_ExceptObjectStack^.FObject),' with refcount ',refcount);
-{$endif}
-    if refcount<0 then
+    { exceptions raised since this one was caught, which were not caught
+      themselves }
+    FPC_psabieh_remove_abandoned(nil);
+    if not assigned(ExceptObjectStack) then
       begin
-        { Can happen in the original glibc code, but not for us. When re-raising an
-          exception, we always immediately do this to an outer frame }
-        halt(217);
-      end
-    else
-      begin
-        dec(refcount);
+        // A bug in the exception handling library or compiler.
 {$ifdef excdebug}
-        writeln('stop end_catch, not rethrown, new refcount: ',refcount);
+        writeln('no exception being handled in end catch');
 {$endif}
-        if refcount=0 then
-          begin
-            // Handling for this exception is complete.  Destroy the object.
-            ExceptObjectStack:=_ExceptObjectStack^.next;
-            _Unwind_DeleteException(@_ExceptObjectStack^.unwind_exception);
-            exit;
-          end
-        else if refcount<0 then
-          begin
-            // A bug in the exception handling library or compiler.
-{$ifdef excdebug}
-            writeln('refcount for exception is negative in end catch');
-{$endif}
-            RunError(217);
-          end;
+        RunError(217);
       end;
-    _ExceptObjectStack^.refcount:=refcount;
+{$ifdef excdebug}
+    writeln('end_catch for wrapper ',hexstr(ExceptObjectStack),' = fpc exception ',hexstr(ExceptObjectStack^.FObject),' with refcount ',ExceptObjectStack^.refcount);
+{$endif}
+    { Handling for this exception is complete. If it was acquired, only its
+      entry gets removed. An exception raised by the destructor is propagated. }
+    FPC_psabieh_remove_entry(nil).Free;
   end;
 
 {$ifdef FPC_PSABIEH_CPLUSPLUSSUPPORT}
@@ -1154,7 +1227,6 @@ procedure __cxa_rethrow; cdecl; external; noreturn;
 procedure fpc_ReRaise; [public,alias:'FPC_RERAISE']; compilerproc;
   var
     _ExceptObjectStack: PExceptObject;
-    refcount: longint;
     reraise_error: FPC_Unwind_Reason_Code;
   begin
     _ExceptObjectStack:=ExceptObjectStack;
@@ -1183,6 +1255,7 @@ procedure fpc_ReRaise; [public,alias:'FPC_RERAISE']; compilerproc;
             { reraise has to reset the refcount, this is also what the
               generic exception handling does }
             _ExceptObjectStack^.refcount := 0;
+            _ExceptObjectStack^.UnwindFrame := nil;
           end;
 
 {$ifdef excdebug}
@@ -1209,7 +1282,7 @@ procedure fpc_ReRaise; [public,alias:'FPC_RERAISE']; compilerproc;
 {$define FPC_SYSTEM_HAS_RAISENESTED}
 procedure fpc_raise_nested;compilerproc;
   var
-    hp, _ExceptObjectStack: PExceptObject;
+    _ExceptObjectStack: PExceptObject;
   begin
     _ExceptObjectStack:=ExceptObjectStack;
     if not(assigned(_ExceptObjectStack)) or
@@ -1229,18 +1302,21 @@ procedure fpc_raise_nested;compilerproc;
         halt(1);
       end;
 
-    hp:=_ExceptObjectStack^.next;
-    _ExceptObjectStack^.next:=hp^.next;
 {$ifdef excdebug}
-    writeln('raise_nested: raising nested wrapper ',hexstr(_ExceptObjectStack),' = fpc exception ',hexstr(_ExceptObjectStack^.FObject),' with refcount ',_ExceptObjectStack^.refcount{,' (will increase to ',_ExceptObjectStack^.refcount+1,')'});
-    writeln('raise_nested: previous exception ',hexstr(hp),' = fpc exception ',hexstr(hp^.FObject),' with refcount ',hp^.refcount,' (will delete if refcount = 1, otherwise decrease to',hp^.refcount-1,')');
+    writeln('raise_nested: raising nested wrapper ',hexstr(_ExceptObjectStack),' = fpc exception ',hexstr(_ExceptObjectStack^.FObject),' with refcount ',_ExceptObjectStack^.refcount);
 {$endif}
-    if hp^.refcount=1 then
-      { we need to free the original exception object if its refcount=1
-        (means it was not acquired, only refcount increase by begin_catch) }
-      _Unwind_DeleteException(@hp^.unwind_exception)
-    else
-      dec(hp^.refcount);
+    { exceptions raised in the except block that were replaced by the one that
+      leaves it now }
+    FPC_psabieh_remove_abandoned(_ExceptObjectStack);
+    { the exception handled by the except block; if its destructor raises an
+      exception, that one is ignored }
+    if assigned(_ExceptObjectStack^.next) then
+      FreeReleasedException(FPC_psabieh_remove_entry(_ExceptObjectStack));
+    if assigned(_ExceptObjectStack^.UnwindFrame) then
+      begin
+        _ExceptObjectStack^.UnwindFrame:=nil;
+        dec(_ExceptObjectStack^.refcount);
+      end;
     _Unwind_RaiseException(@_ExceptObjectStack^.unwind_exception);
     DoUnHandledException;
   end;

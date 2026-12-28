@@ -14,6 +14,84 @@
 }
 
 
+{$ifdef FPC_USE_PSABIEH}
+{ Returns the start of the function containing the code address, or nil if it's
+  not in a function with unwind information. }
+function _Unwind_FindEnclosingFunction(addr: pointer): pointer; cdecl; external;
+
+type
+  { layout of the start of unw_context_t for AArch64 }
+  tunw_context = record
+    { x0-x28, fp, lr, sp, pc; same as in the signal context }
+    gpr: array[0..32] of cuint64;
+    ra_sign_state: cuint64;
+    { d0-d31 }
+    fpr: array[0..31] of double;
+    reserved: array[0..7] of cuint64;
+  end;
+  { unw_cursor_t, much larger than currently needed in case it grows }
+  tunw_cursor = array[0..255] of cuint64;
+
+const
+  UNW_REG_IP = -1;
+  UNW_REG_SP = -2;
+  UNW_ARM64_D0 = 64;
+
+function unw_init_local(out cursor: tunw_cursor; var context: tunw_context): cint; cdecl; external;
+function unw_step(var cursor: tunw_cursor): cint; cdecl; external;
+function unw_get_reg(var cursor: tunw_cursor; reg: cint; out value: cuint64): cint; cdecl; external;
+function unw_get_fpreg(var cursor: tunw_cursor; reg: cint; out value: double): cint; cdecl; external;
+
+
+{ After a signal, the program is continued in HandleErrorAddrFrame. For the
+  unwinder, this has to look like the code that triggered the signal called this
+  routine, because it uses the return address to find the exception handler. }
+procedure PrepareSignalUnwind(var aContext: mcontext_t);
+  var
+    lContext: tunw_context;
+    lCursor: tunw_cursor;
+    lCaller: pointer;
+    lValue: cuint64;
+    i: longint;
+  begin
+    { If the function that triggered the signal saved the link register, then the
+      link register contains the return address of the last call by that same
+      function, or it has been reused for something else. }
+    lCaller:=_Unwind_FindEnclosingFunction(pointer(aContext.__ss.__lr-1));
+    if not assigned(lCaller) or
+       (lCaller=_Unwind_FindEnclosingFunction(pointer(aContext.__ss.__pc))) then
+      begin
+        { the unwinder looks up the return address - 1 }
+        aContext.__ss.__lr:=aContext.__ss.__pc+4;
+        exit;
+      end;
+    { Otherwise the link register still contains the return address of the
+      function. Such a function did not call anything yet, so it cannot catch
+      exceptions. Therefore pretend that its caller called HandleErrorAddrFrame,
+      by restoring the state of that caller. }
+    fillchar(lContext,sizeof(lContext),0);
+    move(aContext.__ss,lContext.gpr,sizeof(lContext.gpr));
+    for i:=low(lContext.fpr) to high(lContext.fpr) do
+      lContext.fpr[i]:=pdouble(@aContext.__ns.__r[i])^;
+    if (unw_init_local(lCursor,lContext)<>0) or
+       (unw_step(lCursor)<=0) or
+       (unw_get_reg(lCursor,UNW_REG_IP,lValue)<>0) then
+      exit;
+    aContext.__ss.__lr:=lValue;
+    if unw_get_reg(lCursor,UNW_REG_SP,lValue)=0 then
+      aContext.__ss.__sp:=lValue;
+    if unw_get_reg(lCursor,29,lValue)=0 then
+      aContext.__ss.__fp:=lValue;
+    { callee-saved registers }
+    for i:=19 to 28 do
+      if unw_get_reg(lCursor,i,lValue)=0 then
+        aContext.__ss.__r[i]:=lValue;
+    for i:=8 to 15 do
+      unw_get_fpreg(lCursor,UNW_ARM64_D0+i,pdouble(@aContext.__ns.__r[i])^);
+  end;
+
+{$endif FPC_USE_PSABIEH}
+
 procedure SignalToRunerror(Sig: cint; info : PSigInfo; SigContext:PSigContext); public name '_FPC_DEFAULTSIGHANDLER'; cdecl;
 var
   fpuexceptionflags: cardinal;
@@ -94,6 +172,9 @@ begin
       SigContext^.uc_mcontext^.__ss.__r[0] := res;
       SigContext^.uc_mcontext^.__ss.__r[1] := SigContext^.uc_mcontext^.__ss.__pc;
       SigContext^.uc_mcontext^.__ss.__r[2] := SigContext^.uc_mcontext^.__ss.__fp;
+{$ifdef FPC_USE_PSABIEH}
+      PrepareSignalUnwind(SigContext^.uc_mcontext^);
+{$endif FPC_USE_PSABIEH}
       pointer(SigContext^.uc_mcontext^.__ss.__pc) := @HandleErrorAddrFrame;
     end;
 end;

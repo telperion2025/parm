@@ -53,6 +53,15 @@ interface
         procedure end_eh(list: TAsmList); override;
       end;
 
+    { The exception table maps code address ranges to landing pads. A range goes
+      from the first to the last consecutive invoke that uses the same landing
+      pad. Exceptions raised by other instructions (memory accesses, ...) are
+      hence only caught if they are inside such a range. Therefore call this
+      routine at the start and the end of the parts of a try block that are not
+      part of a nested try block: it adds an invoke of a dummy routine if the
+      current code is inside a try block. }
+    procedure llvm_mark_try_region(list: TAsmList);
+
 implementation
 
     uses
@@ -61,6 +70,13 @@ implementation
       pass_2,
       parabase,paramgr,
       cgbase,cgutils,cgexcept,tgobj,hlcgobj,llvmbase;
+
+    procedure llvm_mark_try_region(list: TAsmList);
+      begin
+        if fc_catching_exceptions in flowcontrol then
+          hlcg.g_call_system_proc(list,'FPC_DUMMYPOTENTIALRAISE',[],nil).resetiftemp;
+      end;
+
 
     {*****************************************************************************
                          tllvmexceptionstatehandler
@@ -76,13 +92,17 @@ implementation
         class procedure cleanupobjectstack(list: TAsmList); override;
         class procedure popaddrstack(list: TAsmList); override;
         class procedure handle_reraise(list: TAsmList; const t: texceptiontemps; const entrystate: texceptionstate; const exceptframekind: texceptframekind); override;
+        class procedure begin_finally(list: TAsmList; out state: texceptionstate); override;
+        class procedure end_finally(list: TAsmList; var state: texceptionstate); override;
         class procedure begin_catch(list: TAsmList; excepttype: tobjectdef; nextonlabel: tasmlabel; out exceptlocdef: tdef; out exceptlocreg: tregister); override;
         class procedure end_catch(list: TAsmList); override;
         class procedure catch_all_start(list: TAsmList); override;
         class procedure catch_all_end(list: TAsmList); override;
        protected
+        class function start_landingpad(list: TAsmList; exceptionlabel: TAsmLabel): taillvm;
         class procedure begin_catch_internal(list: TAsmList; excepttype: tobjectdef; nextonlabel: tasmlabel; add_catch: boolean; out exceptlocdef: tdef; out exceptlocreg: tregister);
         class procedure catch_all_start_internal(list: TAsmList; add_catch: boolean);
+        class procedure propagate_exception(list: TAsmList; iscleanup: boolean);
       end;
 
 
@@ -106,6 +126,7 @@ implementation
           reg: tregister;
         begin
           exceptstate.oldflowcontrol:=flowcontrol;
+          llvm_mark_try_region(list);
           if exceptframekind<>tek_except then
             current_asmdata.getjumplabel(exceptstate.finallycodelabel)
           else
@@ -134,26 +155,33 @@ implementation
             We cheat for now by adding an invoke to a dummy routine at the start and at
             the end of the try-block. That will not magically fix the state
             of all variables when the exception gets caught though. }
-          hlcg.g_call_system_proc(list,'FPC_DUMMYPOTENTIALRAISE',[],nil).resetiftemp;
+          llvm_mark_try_region(list);
         end;
 
 
-      class procedure tllvmexceptionstatehandler.emit_except_label(list: TAsmList; exceptframekind: texceptframekind; var exceptionstate: texceptionstate;var exceptiontemps:texceptiontemps);
+      class function tllvmexceptionstatehandler.start_landingpad(list: TAsmList; exceptionlabel: TAsmLabel): taillvm;
         var
           reg: tregister;
-          landingpad: taillvm;
           landingpaddef: trecorddef;
         begin
-          hlcg.g_unreachable(list);
-          hlcg.a_label(list,exceptionstate.exceptionlabel);
+          hlcg.a_label(list,exceptionlabel);
           { use packrecords 1 because we don't want padding (LLVM 4.0+ requires
             exactly two fields in this struct) }
           landingpaddef:=llvmgettemprecorddef([voidpointertype,u32inttype],
             1,
             targetinfos[target_info.system]^.alignment.recordalignmin);
           reg:=hlcg.getregisterfordef(list,landingpaddef);
-          landingpad:=taillvm.landingpad(reg,landingpaddef,{clause}nil);
-          list.concat(landingpad);
+          result:=taillvm.landingpad(reg,landingpaddef,{clause}nil);
+          list.concat(result);
+        end;
+
+
+      class procedure tllvmexceptionstatehandler.emit_except_label(list: TAsmList; exceptframekind: texceptframekind; var exceptionstate: texceptionstate;var exceptiontemps:texceptiontemps);
+        var
+          landingpad: taillvm;
+        begin
+          hlcg.g_unreachable(list);
+          landingpad:=start_landingpad(list,exceptionstate.exceptionlabel);
           if exceptframekind<>tek_except then
             begin
               if not assigned(exceptionstate.finallycodelabel) then
@@ -212,6 +240,12 @@ implementation
 
 
       class procedure tllvmexceptionstatehandler.handle_reraise(list: TAsmList; const t: texceptiontemps; const entrystate: texceptionstate; const exceptframekind: texceptframekind);
+        begin
+          propagate_exception(list,use_cleanup(exceptframekind));
+        end;
+
+
+      class procedure tllvmexceptionstatehandler.propagate_exception(list: TAsmList; iscleanup: boolean);
         var
           landingpad: taillvm;
           landingpadres: tregister;
@@ -225,7 +259,7 @@ implementation
             Furthermore, the resume opcode only works for landingpads with a cleanup clause,
             which we only generate for outer implicitfinally frames }
           if not(fc_catching_exceptions in flowcontrol) and
-             use_cleanup(exceptframekind) then
+             iscleanup then
             begin
               { resume <result from catchpad> }
               landingpad:=tllvmprocinfo(current_procinfo).currlandingpad;
@@ -242,6 +276,49 @@ implementation
               catch_all_start_internal(list,false);
               hlcg.g_call_system_proc(list,'fpc_reraise',[],nil).resetiftemp;
             end;
+        end;
+
+
+      { Finally code that is executed because of an exception gets its own landing
+        pad: if it raises another exception, the original one is abandoned and
+        has to be removed from the exception object stack }
+      class procedure tllvmexceptionstatehandler.begin_finally(list: TAsmList; out state: texceptionstate);
+        begin
+          state:=Default(texceptionstate);
+          state.oldflowcontrol:=flowcontrol;
+          current_asmdata.getjumplabel(state.exceptionlabel);
+          tllvmprocinfo(current_procinfo).pushexceptlabel(state.exceptionlabel);
+          include(flowcontrol,fc_catching_exceptions);
+          llvm_mark_try_region(list);
+        end;
+
+
+      class procedure tllvmexceptionstatehandler.end_finally(list: TAsmList; var state: texceptionstate);
+        var
+          landingpad: taillvm;
+          endlabel: tasmlabel;
+          iscleanup: boolean;
+        begin
+          llvm_mark_try_region(list);
+          tllvmprocinfo(current_procinfo).popexceptlabel(state.exceptionlabel);
+          if not(fc_catching_exceptions in state.oldflowcontrol) then
+            exclude(flowcontrol,fc_catching_exceptions);
+          iscleanup:=not(fc_catching_exceptions in flowcontrol);
+
+          current_asmdata.getjumplabel(endlabel);
+          hlcg.a_jmp_always(list,endlabel);
+
+          landingpad:=start_landingpad(list,state.exceptionlabel);
+          if iscleanup then
+            landingpad.landingpad_add_clause(la_cleanup,nil,nil)
+          else
+            landingpad.landingpad_add_clause(la_catch,voidpointertype,nil);
+          tllvmprocinfo(current_procinfo).pushlandingpad(landingpad);
+          hlcg.g_call_system_proc(list,'fpc_psabi_leave_finally',[],nil).resetiftemp;
+          propagate_exception(list,iscleanup);
+          tllvmprocinfo(current_procinfo).poppad;
+
+          hlcg.a_label(list,endlabel);
         end;
 
 
@@ -381,10 +458,12 @@ implementation
 
     destructor tllvmprocinfo.destroy;
       begin
-        if fexceptlabelstack.Count<>0 then
+        if (fexceptlabelstack.Count<>0) and
+           (ErrorCount=0) then
           Internalerror(2016121301);
         fexceptlabelstack.free;
-        if flandingpadstack.Count<>0 then
+        if (flandingpadstack.Count<>0) and
+           (ErrorCount=0) then
           internalerror(2018051901);
         flandingpadstack.free;
         inherited;

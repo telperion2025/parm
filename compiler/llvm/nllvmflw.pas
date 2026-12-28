@@ -38,10 +38,12 @@ interface
       end;
 
     tllvmtryexceptnode = class(tcgtryexceptnode)
+      procedure pass_generate_code; override;
     end;
 
     tllvmtryfinallynode = class(tcgtryfinallynode)
       function pass_1: tnode; override;
+      procedure pass_generate_code; override;
     end;
 
     tllvmraisenode = class(tcgraisenode)
@@ -82,6 +84,17 @@ implementation
 
 
 {*****************************************************************************
+                          tllvmtryexceptnode
+*****************************************************************************}
+
+    procedure tllvmtryexceptnode.pass_generate_code;
+      begin
+        inherited;
+        llvm_mark_try_region(current_asmdata.CurrAsmList);
+      end;
+
+
+{*****************************************************************************
                           tllvmtryfinallynode
 *****************************************************************************}
 
@@ -92,6 +105,13 @@ implementation
         if not assigned(third) then
           third:=right.getcopy;
         result:=inherited;
+      end;
+
+
+    procedure tllvmtryfinallynode.pass_generate_code;
+      begin
+        inherited;
+        llvm_mark_try_region(current_asmdata.CurrAsmList);
       end;
 
 

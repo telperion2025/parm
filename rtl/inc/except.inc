@@ -197,6 +197,9 @@ begin
 end;
 
 {$if not defined(FPC_SYSTEM_HAS_RAISEEXCEPTION) or not defined(FPC_SYSTEM_HAS_RERAISE)}
+  {$define FPC_USE_EXCEPTADDRSTACK}
+{$endif}
+{$ifdef FPC_USE_EXCEPTADDRSTACK}
 { Return true if aFrame is found in the exception frame chain starting at aStart,
   or is nil }
 function ExceptFrameInChain(aFrame, aStart : PExceptAddr) : Boolean;
@@ -205,8 +208,10 @@ begin
     aStart:=aStart^.Next;
   Result:=aStart=aFrame;
 end;
+{$endif FPC_USE_EXCEPTADDRSTACK}
 
 
+{$if defined(FPC_USE_EXCEPTADDRSTACK) or defined(FPC_USE_PSABIEH)}
 { Destroy an exception object released while another exception is raised. An
   exception out of its destructor, and out of that one's, goes no further.
   While a destructor runs, an emptied entry is on top of the stack, so
@@ -241,8 +246,10 @@ begin
         end;
     end;
 end;
+{$endif}
 
 
+{$ifdef FPC_USE_EXCEPTADDRSTACK}
 { Mark the top entry of the exception object stack as unwinding to aTarget, and
   remove the entries below it whose unwinding stops when the top one reaches
   aTarget, freeing their frames and the exception objects that were not
@@ -277,7 +284,7 @@ begin
       lEntry:=lPrev^.Next;
     end;
 end;
-{$endif}
+{$endif FPC_USE_EXCEPTADDRSTACK}
 
 
 {$ifndef FPC_SYSTEM_HAS_RAISEEXCEPTION}

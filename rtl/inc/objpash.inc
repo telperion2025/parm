@@ -542,7 +542,8 @@
          Frames     : PCodePointer;
          { setjmp exceptions: parent of the exception frame the exception unwinds to;
            Windows SEH: stack position of the unwind in progress, nil once it
-           reached its target }
+           reached its target;
+           psABI: non-nil while an except block handles the exception }
          UnwindFrame : Pointer;
 {$ifdef FPC_USE_WIN32_SEH}
          SEHFrame   : Pointer;

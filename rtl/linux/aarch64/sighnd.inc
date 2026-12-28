@@ -57,6 +57,14 @@ begin
   end;
   reenable_signal(sig);
   { give runtime error at the position where the signal was raised }
+{$ifdef FPC_USE_PSABIEH}
+  { The unwinder needs the complete state of the program at the time the signal
+    was raised, and it can find that via the stack frame of the signal handler.
+    Continuing the program in HandleErrorAddrFrame would lose the value of the
+    program counter, which is needed to look up the exception handler. }
+  if res<>0 then
+    HandleErrorAddrFrame(res,pointer(uContext^.uc_mcontext.pc),pointer(uContext^.uc_mcontext.regs[29]));
+{$else FPC_USE_PSABIEH}
   if res<>0 then
     begin
       uContext^.uc_mcontext.regs[0]:=res;
@@ -64,4 +72,5 @@ begin
       uContext^.uc_mcontext.regs[2]:=uContext^.uc_mcontext.regs[29];
       pointer(uContext^.uc_mcontext.pc):=@HandleErrorAddrFrame;
     end;
+{$endif FPC_USE_PSABIEH}
 end;
