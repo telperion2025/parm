@@ -37,7 +37,11 @@ implementation
     symconst,cscript,triplet,
     fmodule,aasmbase,aasmtai,aasmdata,aasmcpu,cpubase,symsym,symdef,
     import,export,link,comprsrc,rescmn,i_darwin,expunix,
-    cgutils,cgbase,cgobj,cpuinfo,ogbase;
+    cgutils,cgbase,cgobj,cpuinfo,ogbase
+{$if defined(x86_64) or defined(aarch64)}
+    ,ownlink
+{$endif}
+    ;
 
   type
     timportlibdarwin=class(timportlib)
@@ -69,6 +73,7 @@ implementation
       procedure LoadPredefinedLibraryOrder; override;
       procedure InitSysInitUnitName; override;
       function postprocessexecutable(const fn : string;isdll:boolean):boolean;
+      function UseOwnLinker(const ldname: TCmdStr): boolean;
     end;
 
 {*****************************************************************************
@@ -145,7 +150,7 @@ implementation
            if (apptype<>app_bundle) then
              DllCmd[1]:=LdProgram+' $PRTOBJ $TARGET $OPT $GCSECTIONS $MAP $LTO $ORDERSYMS $RPATH -dynamic -dylib -L. -o $EXE $ARCH $VERSION $SYSROOT $LIBSEARCHPATH $FILELIST $LIBRARIES'
            else
-             DllCmd[1]:=LdProgram+' $PRTOBJ $TARGET $OPT $GCSECTIONS $MAP $LTO $ORDERSYMS $RPATH -dynamic -bundle -L. -o $EXE $ARCH $VERSION $SYRSROOT $LIBSEARCHPATH $FILELIST $LIBRARIES';
+             DllCmd[1]:=LdProgram+' $PRTOBJ $TARGET $OPT $GCSECTIONS $MAP $LTO $ORDERSYMS $RPATH -dynamic -bundle -L. -o $EXE $ARCH $VERSION $SYSROOT $LIBSEARCHPATH $FILELIST $LIBRARIES';
            DllCmd[2]:='strip -x $EXE';
            DynamicLinker:='';
          end;
@@ -489,6 +494,49 @@ implementation
     end;
 
 
+{$if defined(x86_64) or defined(aarch64)}
+  {$define has_own_linker}
+{$endif}
+
+    { link with the linker in the compiler? ldname is the one to be called otherwise }
+    function tlinkerdarwin.UseOwnLinker(const ldname: TCmdStr): boolean;
+{$ifdef has_own_linker}
+      var
+        found: TCmdStr;
+{$endif has_own_linker}
+      begin
+        result:=false;
+{$ifdef has_own_linker}
+        if not(target_info.system in [system_x86_64_darwin,system_aarch64_darwin]) or
+           (current_settings.globalswitches*[cs_link_nolink,cs_link_on_target]<>[]) then
+          exit;
+        if cs_link_own in current_settings.globalswitches then
+          exit(true);
+        { it does not do LTO }
+        if (cs_link_lld in current_settings.globalswitches) or
+           (cs_lto in current_settings.moduleswitches) then
+          exit;
+        { FindUtil gives the bare name if there is none }
+        found:=FindUtil(utilsprefix+ldname,false);
+        if not FileExists(found,true) then
+          result:=true
+        else if utilsprefix='' then
+          begin
+            if not(source_info.system in systems_darwin) then
+              { it is not for macOS }
+              result:=true
+            else if found='/usr/bin/ld' then
+              { on every Mac, but it only looks for the developer tools }
+              result:=not FileExists('/Library/Developer/CommandLineTools/usr/bin/ld',true) and
+                not PathExists('/Applications/Xcode.app/Contents/Developer',true) and
+                not PathExists('/var/db/xcode_select_link',true);
+          end;
+        if result then
+          Comment(V_Hint,'There is no '+utilsprefix+'ld for macOS, using the linker in the compiler');
+{$endif has_own_linker}
+      end;
+
+
     function tlinkerdarwin.MakeExecutable:boolean;
     var
       binstr,
@@ -578,7 +626,6 @@ implementation
       Replace(cmdstr,'$LIBSEARCHPATH',GetLibSearchPath);
       Replace(cmdstr,'$FILELIST','-filelist '+maybequoted(linkfiles));
       Replace(cmdstr,'$LIBRARIES',GetLibraries);
-      BinStr:=FindUtil(utilsprefix+BinStr);
 
       { create dsym file? }
       extdbgbinstr:='';
@@ -590,7 +637,12 @@ implementation
           extdbgcmdstr:=maybequoted(current_module.exefilename);
         end;
 
-      success:=DoExec(BinStr,CmdStr,true,false);
+{$ifdef has_own_linker}
+      if UseOwnLinker(BinStr) then
+        success:=LinkWithOwnMacLinker(CmdStr)
+      else
+{$endif has_own_linker}
+        success:=DoExec(FindUtil(utilsprefix+BinStr),CmdStr,true,false);
       if success and
          (extdbgbinstr<>'') then
         success:=DoExec(extdbgbinstr,extdbgcmdstr,false,false);
@@ -628,9 +680,10 @@ implementation
       GCSectionsStr,
       sanitizerLibraryDir: TCmdStr;
       exportedsyms: text;
-      success : boolean;
+      success, own : boolean;
     begin
       MakeSharedLibrary:=false;
+      own:=false;
       GCSectionsStr:='';
       mapstr:='';
       ltostr:='';
@@ -697,7 +750,6 @@ implementation
       Replace(cmdstr,'$LIBSEARCHPATH',GetLibSearchPath);
       Replace(cmdstr,'$FILELIST','-filelist '+maybequoted(linkfiles));
       Replace(cmdstr,'$LIBRARIES',GetLibraries);
-      BinStr:=FindUtil(utilsprefix+BinStr);
 
       { create dsym file? }
       extdbgbinstr:='';
@@ -722,14 +774,24 @@ implementation
           cmdstr:=cmdstr+' -exported_symbols_list '+maybequoted(outputexedir+LinkSymsFileName);
         end;
 
-      success:=DoExec(BinStr,cmdstr,true,false);
+{$ifdef has_own_linker}
+      own:=UseOwnLinker(BinStr);
+      if own then
+        begin
+          if cs_link_strip in current_settings.globalswitches then
+            cmdstr:=cmdstr+' -x';
+          success:=LinkWithOwnMacLinker(cmdstr);
+        end
+      else
+{$endif has_own_linker}
+        success:=DoExec(FindUtil(utilsprefix+BinStr),cmdstr,true,false);
       if (success and
           (extdbgbinstr<>'') and
           not(cs_link_nolink in current_settings.globalswitches)) then
         success:=DoExec(extdbgbinstr,extdbgcmdstr,false,false);
 
     { Strip the library ? }
-      if success and (cs_link_strip in current_settings.globalswitches) then
+      if success and not own and (cs_link_strip in current_settings.globalswitches) then
        begin
          SplitBinCmd(Info.DllCmd[2],binstr,cmdstr);
          Replace(cmdstr,'$EXE',maybequoted(current_module.sharedlibfilename));

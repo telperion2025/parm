@@ -207,6 +207,7 @@ procedure readscript(const name: string);
 procedure later(const name: string; lib, static, asneeded, whole: Boolean);
 procedure readall;
 function anyfiles: Boolean;     { is there something to read? }
+function load(const name: string; out s: string): Boolean;
 
 function newsection(name: PChar; size: Int64; align: LongInt; kind: LongWord; flags: QWord): PSection;
 procedure want(s: PSection);

@@ -28,12 +28,14 @@ interface
 
     { para is what the GNU linker would get on its command line }
     function LinkWithOwnLinker(const para: TCmdStr): boolean;
+    { the same for macOS; para is for Apple's linker }
+    function LinkWithOwnMacLinker(const para: TCmdStr): boolean;
 
 implementation
 
     uses
       globals,verbose,
-      linkcore,linkelf;
+      linkcore,linkelf,linkmac;
 
     procedure ShowLinkError(const s: ansistring);
       begin
@@ -115,6 +117,16 @@ implementation
           end;
         say:=@ShowLinkError;
         result:=linklinux(args);
+      end;
+
+
+    function LinkWithOwnMacLinker(const para: TCmdStr): boolean;
+      begin
+        FlushOutput;
+        say:=@ShowLinkError;
+        result:=linkmacos(SplitParameters(para));
+        if result and maclibrariesguessed then
+          Comment(V_Hint,'There is no macOS SDK (-XR), so names in the libraries of macOS were not checked');
       end;
 
 end.
