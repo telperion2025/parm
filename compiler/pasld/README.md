@@ -80,7 +80,7 @@ GNU's linker neither: PARM leaves out what defines `_dl_relocate_static_pie`.
   and others
 - Objective-C, C++, exceptions, variables of threads
 - for debuggers it leaves notes where the object files are, as Apple's does, so
-  `dsymutil` works. `lldb` reads the same notes, but is not tried yet
+  `lldb` and `dsymutil` work
 - the signature that Apple's processors insist on. It belongs to nobody. To
   give a program to others it still has to be signed with `codesign`.
 
