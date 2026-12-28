@@ -105,3 +105,16 @@ _aa: nop
 .section __DATA,__zz
 .quad 0
 .subsections_via_symbols
+
+// numbers whose length depends on what lies between
+        .data
+_lengths:
+Lb:     .uleb128 Le-Lb
+        .uleb128 L3-L2, 5
+        .sleb128 Lb-Le
+L2:     .zero 126
+Lq:     .uleb128 L4-Lq
+L3:     .long Lq-Lb, Lz-L3
+Lz:     .fill 20000,1,7
+L4:     .sleb128 Le-L4, -1, 64, -64, -65
+Le:     .uleb128 300, 127, 128

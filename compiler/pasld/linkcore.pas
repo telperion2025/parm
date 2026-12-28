@@ -869,6 +869,31 @@ end;
 { ---- files ---- }
 
 function load(const name: string; out s: string): Boolean;
+{$ifdef UNIX}
+{ files of the RTL have names of at most 255 characters }
+var f: LongInt; info: Stat; got, n: Int64;
+begin
+  s := '';
+  f := fpOpen(name, O_RDONLY);
+  if f < 0 then Exit(False);
+  Result := (fpFStat(f, info) = 0) and fpS_ISREG(info.st_mode);
+  if Result then
+  begin
+    SetLength(s, info.st_size);
+    got := 0;
+    while got < info.st_size do
+    begin
+      n := info.st_size - got;
+      if n > 1 shl 30 then n := 1 shl 30;
+      n := fpRead(f, s[got + 1], n);
+      if n <= 0 then Break;
+      Inc(got, n);
+    end;
+    Result := got = info.st_size;
+  end;
+  fpClose(f);
+end;
+{$else}
 var f: File; size, got: Int64; n: LongInt; mode: Byte;
 begin
   Result := False;
@@ -899,6 +924,7 @@ begin
   if IOResult <> 0 then ;
   {$I+}
 end;
+{$endif}
 
 { is s for the processor of the files so far? }
 function fits(const s: string): Boolean;
@@ -1495,6 +1521,30 @@ begin
 end;
 
 procedure save(const pieces: array of Pointer; const sizes: array of Int64);
+{$ifdef UNIX}
+var f, i: LongInt; left_, n: Int64; p: PByte;
+begin
+  fpUnlink(output);             { the old one may be running }
+  f := fpOpen(output, O_WRONLY or O_CREAT or O_TRUNC, 493);
+  if f < 0 then fail('cannot write ' + output);
+  for i := 0 to High(pieces) do
+  begin
+    p := pieces[i];
+    left_ := sizes[i];
+    while left_ > 0 do
+    begin
+      n := 1 shl 30;
+      if left_ < n then n := left_;
+      n := fpWrite(f, p^, n);
+      if n <= 0 then begin fpClose(f); fail('cannot write ' + output); end;
+      Inc(p, n);
+      Dec(left_, n);
+    end;
+  end;
+  if fpClose(f) <> 0 then fail('cannot write ' + output);
+  fpChmod(output, 493);         { rwxr-xr-x }
+end;
+{$else}
 var f: File; i, mode: LongInt; left_, n: Int64; p: PByte;
 begin
   Assign(f, output);
@@ -1523,9 +1573,8 @@ begin
   Close(f);
   {$I+}
   if IOResult <> 0 then fail('cannot write ' + output);
-  {$ifndef WINDOWS}
-  {$ifdef UNIX} fpChmod {$else} chmod {$endif} (output, 493);     { rwxr-xr-x }
-  {$endif}
+  {$ifndef WINDOWS} chmod(output, 493); {$endif}     { rwxr-xr-x }
 end;
+{$endif}
 
 end.

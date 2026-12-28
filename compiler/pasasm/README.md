@@ -13,11 +13,18 @@ units, so that it can go back there as it is.
 | `asmarm.pas` | the operands of 64-bit ARM in such a text |
 | `as.pas` | the program, `as [-f elf\|macho] [-o file.o] file.s` |
 
-PARM uses only the first two. `compiler/aarch64/agcpumacho.pas`, which is the
-compiler's and under its licence, gives them the instructions directly,
-without writing and reading a text in between. It is what `-Amacho` chooses,
-and usual for macOS when the code is not made by LLVM. `-Aclang` still makes
-clang do it.
+PARM uses only the first two, for ARM. `compiler/aarch64/agcpumacho.pas` and
+`agcpuelf.pas`, which are the compiler's and under its licence, give them the
+instructions directly, without writing and reading a text in between. When the
+code is not made by LLVM this is the usual way:
+
+| system | the usual way | the other way |
+| --- | --- | --- |
+| macOS | `-Amacho` | `-Aclang`, clang does it |
+| Linux | `-Aelf` | `-Aas`, GNU's `as` does it |
+
+Only the RTL itself still has a few files for `as` (`prt0.as` and the like);
+`as.pas` can translate them too.
 
 `as.pas` here does without Intel's instructions, which stayed in Gioconda:
 
@@ -41,11 +48,13 @@ the compiler itself are compared after `-al -Amacho` with
     test/objects.py units/aarch64-darwin/*.s
 
 Apple's own way to write vectors, `add.16b v0, v1, v2`, is not known and is an
-error; `add v0.16b, v1.16b, v2.16b` is what to write. Three things are
+error; `add v0.16b, v1.16b, v2.16b` is what to write. Four things are
 different on purpose:
 
 - A distance between two places that the linker may move apart becomes a
   relocation. clang settles it at once if it can.
 - Code is always aligned to 4 bytes.
+- Nothing can be aligned after a `.uleb128` or `.sleb128` of a distance in the
+  same section: its length is known only at the end. It is an error.
 - Some instructions that do something unpredictable, such as `ldp x1,x1,[x2]`,
   are refused in more cases.

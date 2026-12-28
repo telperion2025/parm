@@ -504,7 +504,7 @@ interface
 
        { all internal ELF writers }
        asms_int_elf = [as_arm_elf32,as_x86_64_elf64,as_m68k_elf32,
-                       as_sparc_elf32,as_i386_elf32];
+                       as_sparc_elf32,as_i386_elf32,as_aarch64_elf64];
 
        { all internal writers }
        asms_internals = asms_int_coff + asms_int_elf
