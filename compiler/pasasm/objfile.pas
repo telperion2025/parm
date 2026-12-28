@@ -76,7 +76,9 @@ type
     index: LongInt;
     address: Int64;             { Mach-O }
     atom: PSymbol;              { the last symbol in here that the linker sees }
-    next: PSection;
+    unsure: LongInt;            { one more than where the first number is whose length is not
+                                  known yet, see leb; 0: there is none }
+    next, same: PSection;       { same: with the same hash }
   end;
 
   TSymbol = record
@@ -113,6 +115,17 @@ type
     line: LongInt;              { for messages }
   end;
 
+  { a LEB128 number that depends on what comes later. Until the end it is one
+    byte long }
+  TLeb = record
+    section: PSection;
+    offset, size: LongInt;
+    ahead: LongInt;             { how much longer those before it in this section are }
+    value: TExpression;
+    signed: Boolean;
+    line: LongInt;
+  end;
+
   { numbers amid the code, for programs that show it }
   TRegion = record
     section: PSection;
@@ -133,11 +146,16 @@ type
   TObjectFile = class
   private
     buckets: array[0..8191] of PSymbol;
+    places: array[0..1023] of PSection;
+    lebs: array of TLeb;
+    nlebs: LongInt;
     fixups: array of TFixup;
     nfixups: LongInt;
     regions: array of TRegion;
     indirects: array of TIndirect;
     procedure resolve(var e: TExpression; how: LongInt);
+    function moved(s: PSection; at: Int64): Int64;
+    procedure stretch;
     procedure settleelf;
     procedure settlemacho;
     function addressof(y: PSymbol): Int64;
@@ -183,6 +201,8 @@ type
       at all if that takes more than most bytes, unless most is 0 }
     procedure align(n: LongInt; fill: LongInt = -1; most: LongInt = 0);
     procedure fix(kind: LongInt; const value: TExpression; ahead: LongInt = 0);
+    { a number of as many bytes as it needs, .uleb128 and .sleb128 }
+    procedure leb(value: TExpression; signed: Boolean);
     procedure region(kind: Word);
     procedure endregion;
     procedure indirect(y: PSymbol);
@@ -294,11 +314,15 @@ end;
 { ---- sections ---- }
 
 procedure TObjectFile.enter(const name: string; flags: LongInt; kind: LongInt);
-var s: PSection;
+var s: PSection; h: LongWord; i: LongInt;
 begin
   previous := current;
-  s := sections;
-  while (s <> nil) and (s^.name <> name) do s := s^.next;
+  { a compiler may give every procedure a section }
+  h := 5381;
+  for i := 1 to Length(name) do h := h * 33 + Ord(name[i]);
+  h := (h xor (h shr 15)) and High(places);
+  s := places[h];
+  while (s <> nil) and (s^.name <> name) do s := s^.same;
   if s = nil then
   begin
     New(s);
@@ -322,6 +346,8 @@ begin
       else kind := SHT_PROGBITS;
     s^.flags := flags;
     s^.kind := kind;
+    s^.same := places[h];
+    places[h] := s;
     if lastsection = nil then sections := s else lastsection^.next := s;
     lastsection := s;
   end;
@@ -500,6 +526,7 @@ begin
   end;
   if n > current^.align then current^.align := n;
   gap := -current^.size and (n - 1);
+  if (current^.unsure > 0) and (n > 1) then begin error('nothing can be aligned after a number of unknown length'); Exit; end;
   if (most > 0) and (gap > most) then Exit;
   if fill >= 0 then space(gap, fill and 255)
   else if (current^.flags and SHF_EXEC) <> 0 then idle(gap) else space(gap, 0);
@@ -615,10 +642,17 @@ begin
 end;
 
 procedure TObjectFile.settle(var e: TExpression);
+
+  { nothing before it will get longer }
+  function certain(y: PSymbol): Boolean;
+  begin
+    Result := (y^.section = nil) or (y^.section^.unsure = 0) or (y^.value < y^.section^.unsure);
+  end;
+
 begin
   if (e.symbol <> nil) and (e.minus <> nil) and e.symbol^.defined and e.minus^.defined and
      (e.symbol^.section = e.minus^.section) and (e.symbol^.alias = nil) and (e.minus^.alias = nil) and
-     (e.symbol^.minus = nil) and (e.minus^.minus = nil) and
+     (e.symbol^.minus = nil) and (e.minus^.minus = nil) and certain(e.symbol) and certain(e.minus) and
      ((format = ELF) or e.fixed or (e.symbol^.atom = e.minus^.atom)) then
   begin
     Inc(e.add, e.symbol^.value - e.minus^.value);
@@ -669,6 +703,171 @@ begin
     e.minus := y^.alias;
     resolve(e, how + 1);
   end;
+end;
+
+{ ---- numbers of any length ---- }
+
+{ how many bytes v needs }
+function lebsize(v: Int64; signed: Boolean): LongInt;
+begin
+  Result := 1;
+  if signed then
+    while (v < -64) or (v > 63) do begin v := SarInt64(v, 7); Inc(Result); end
+  else
+    while QWord(v) > 127 do begin v := Int64(QWord(v) shr 7); Inc(Result); end;
+end;
+
+{ write it with n bytes, which can be more than that }
+procedure writeleb(at: PByte; v: Int64; signed: Boolean; n: LongInt);
+var i: LongInt;
+begin
+  for i := 1 to n do
+  begin
+    at^ := v and $7F;
+    if i < n then at^ := at^ or $80;
+    Inc(at);
+    if signed then v := SarInt64(v, 7) else v := Int64(QWord(v) shr 7);
+  end;
+end;
+
+procedure TObjectFile.leb(value: TExpression; signed: Boolean);
+var n: LongInt; b: array[0..15] of Byte;
+begin
+  settle(value);
+  if isnumber(value) then
+  begin
+    n := lebsize(value.add, signed);
+    writeleb(@b, value.add, signed, n);
+    bytes(b, n);
+    Exit;
+  end;
+  if nlebs = Length(lebs) then SetLength(lebs, nlebs * 2 + 16);
+  lebs[nlebs].section := current;
+  lebs[nlebs].offset := current^.size;
+  lebs[nlebs].size := 1;
+  lebs[nlebs].ahead := 0;
+  lebs[nlebs].value := value;
+  lebs[nlebs].signed := signed;
+  lebs[nlebs].line := line;
+  Inc(nlebs);
+  if current^.unsure = 0 then current^.unsure := current^.size + 1;
+  emit(0, 1);
+end;
+
+{ where a place in s will be when those numbers have their lengths. lebs is
+  by section here, and within one by offset }
+function TObjectFile.moved(s: PSection; at: Int64): Int64;
+var a, b, m: LongInt;
+begin
+  Result := at;
+  if s^.unsure = 0 then Exit;
+  { the last one before it }
+  a := 0;
+  b := nlebs;
+  while a < b do
+  begin
+    m := (a + b) div 2;
+    if (lebs[m].section^.index < s^.index) or (lebs[m].section = s) and (lebs[m].offset < at) then a := m + 1 else b := m;
+  end;
+  if (a > 0) and (lebs[a - 1].section = s) then Inc(Result, lebs[a - 1].ahead + lebs[a - 1].size - 1);
+end;
+
+{ find the lengths, and make room }
+procedure TObjectFile.stretch;
+var i, k, n, from: LongInt; again: Boolean; s: PSection; y: PSymbol; body: TBuffer; sorted: array of TLeb;
+
+  function value(var l: TLeb): Int64;
+  begin
+    Result := l.value.add;
+    if l.value.symbol = nil then Exit;
+    Inc(Result, moved(l.value.symbol^.section, l.value.symbol^.value) -
+      moved(l.value.minus^.section, l.value.minus^.value));
+  end;
+
+begin
+  if nlebs = 0 then Exit;
+  k := 0;
+  s := sections;
+  sorted := nil;
+  SetLength(sorted, nlebs);
+  while s <> nil do
+  begin
+    Inc(k);
+    s^.index := k;
+    s := s^.next;
+  end;
+  { usually they are all in one section and it is done at once }
+  n := 0;
+  s := sections;
+  while s <> nil do
+  begin
+    if s^.unsure > 0 then
+      for i := 0 to nlebs - 1 do if lebs[i].section = s then begin sorted[n] := lebs[i]; Inc(n); end;
+    s := s^.next;
+  end;
+  lebs := sorted;
+  for i := 0 to nlebs - 1 do
+  begin
+    line := lebs[i].line;
+    resolve(lebs[i].value, 0);
+    if isnumber(lebs[i].value) then Continue;
+    if (lebs[i].value.symbol = nil) or (lebs[i].value.minus = nil) or not lebs[i].value.symbol^.defined or
+      not lebs[i].value.minus^.defined or (lebs[i].value.symbol^.section <> lebs[i].value.minus^.section) then
+    begin
+      error('a number is expected');
+      Exit;
+    end;
+  end;
+  { they only ever get longer, so this ends }
+  repeat
+    again := False;
+    for i := 0 to nlebs - 1 do
+    begin
+      if (i > 0) and (lebs[i - 1].section = lebs[i].section) then lebs[i].ahead := lebs[i - 1].ahead + lebs[i - 1].size - 1;
+      n := lebsize(value(lebs[i]), lebs[i].signed);
+      if n > lebs[i].size then
+      begin
+        lebs[i].size := n;
+        again := True;
+      end;
+    end;
+  until not again;
+  i := 0;
+  while i < nlebs do
+  begin
+    s := lebs[i].section;
+    FillChar(body, SizeOf(body), 0);
+    from := 0;
+    while (i < nlebs) and (lebs[i].section = s) do
+    begin
+      body.add(s^.body.data[from], lebs[i].offset - from);
+      n := body.size;
+      body.zero(lebs[i].size);
+      writeleb(body.data + n, value(lebs[i]), lebs[i].signed, lebs[i].size);
+      from := lebs[i].offset + 1;
+      Inc(i);
+    end;
+    body.add(s^.body.data[from], s^.body.size - from);
+    s^.body.free;
+    s^.body := body;
+    s^.size := body.size;
+  end;
+  y := symbols;
+  while y <> nil do
+  begin
+    if y^.section <> nil then y^.value := moved(y^.section, y^.value);
+    y := y^.order;
+  end;
+  for i := 0 to nfixups - 1 do fixups[i].offset := moved(fixups[i].section, fixups[i].offset);
+  for i := 0 to High(regions) do
+  begin
+    n := moved(regions[i].section, regions[i].offset);
+    if regions[i].size >= 0 then regions[i].size := moved(regions[i].section, regions[i].offset + regions[i].size) - n;
+    regions[i].offset := n;
+  end;
+  s := sections;
+  while s <> nil do begin s^.unsure := 0; s := s^.next; end;
+  nlebs := 0;
 end;
 
 { can the assembler itself say where it is? }
@@ -869,6 +1068,7 @@ begin
     s := s^.next;
   end;
   { first is now the last section of relocations; the symbols follow }
+  if first + 4 >= $FF00 then error('there are too many sections for one file');
   s := sections;
   while s <> nil do
   begin
@@ -1374,6 +1574,7 @@ end;
 
 procedure TObjectFile.finish;
 begin
+  stretch;
   if format = ELF then
   begin
     settleelf;

@@ -552,25 +552,12 @@ begin
 end;
 
 procedure leb128(signed: Boolean);
-var v: Int64; b: Byte; more: Boolean;
+var e: TExpression;
 begin
   repeat
-    v := constant;
-    repeat
-      b := v and $7F;
-      if signed then
-      begin
-        v := SarInt64(v, 7);
-        more := not (((v = 0) and ((b and $40) = 0)) or ((v = -1) and ((b and $40) <> 0)));
-      end
-      else
-      begin
-        v := Int64(QWord(v) shr 7);
-        more := v <> 0;
-      end;
-      if more then b := b or $80;
-      emit(b, 1);
-    until not more;
+    expression(e);
+    obj.line := line;
+    obj.leb(e, signed);
   until not accept(',');
 end;
 
@@ -911,7 +898,29 @@ begin
   end;
 end;
 
+{ the whole file. Files of the RTL have names of at most 255 characters }
 function contents(const name: string; out size: LongInt): PChar;
+{$ifdef unix}
+var f, n, got: LongInt; info: Stat;
+begin
+  f := fpOpen(name, O_RDONLY);
+  if (f < 0) or (fpFStat(f, info) <> 0) then
+  begin
+    WriteLn(StdErr, 'as: cannot open ', name);
+    Halt(1);
+  end;
+  size := info.st_size;
+  GetMem(Result, size + 1);
+  got := 0;
+  repeat
+    n := fpRead(f, Result + got, size - got);
+    if n > 0 then Inc(got, n);
+  until (n <= 0) or (got = size);
+  size := got;
+  Result[size] := #0;
+  fpClose(f);
+end;
+{$else}
 var f: File;
 begin
   Assign(f, name);
@@ -928,6 +937,7 @@ begin
   Result[size] := #0;
   Close(f);
 end;
+{$endif}
 
 procedure back(s: PSection);
 begin
@@ -1300,20 +1310,52 @@ begin
 end;
 
 { remove what cannot be used, but not /dev/null and the like }
-procedure discard(var f: File; const name: string);
+procedure discard(const name: string);
 {$ifdef unix}
 var info: Stat;
 begin
-  if (fpStat(name, info) <> 0) or not fpS_ISREG(info.st_mode) then Exit;
+  if (fpStat(name, info) = 0) and fpS_ISREG(info.st_mode) then fpUnlink(name);
+end;
 {$else}
+var f: File;
 begin
-{$endif}
+  Assign(f, name);
   {$I-} Erase(f); {$I+}
   if IOResult <> 0 then ;
 end;
+{$endif}
+
+function written(const name: string; const b: TBuffer): Boolean;
+{$ifdef unix}
+var f, n, done: LongInt;
+begin
+  f := fpOpen(name, O_WRONLY or O_CREAT or O_TRUNC, &666);
+  if f < 0 then Exit(False);
+  done := 0;
+  repeat
+    n := fpWrite(f, b.data[done], b.size - done);
+    if n > 0 then Inc(done, n);
+  until (n <= 0) or (done = b.size);
+  Result := (fpClose(f) = 0) and (done = b.size);
+end;
+{$else}
+var f: File;
+begin
+  Assign(f, name);
+  FileMode := 2;
+  {$I-}
+  Rewrite(f, 1);
+  if IOResult <> 0 then Exit(False);
+  BlockWrite(f, b.data^, b.size);
+  Result := IOResult = 0;
+  Close(f);
+  if IOResult <> 0 then Result := False;
+  {$I+}
+end;
+{$endif}
 
 function assemble(const source, output: string): LongInt;
-var text: PChar; size: LongInt; f: File;
+var text: PChar; size: LongInt;
 begin
   sourcename := source;
   text := contents(source, size);
@@ -1336,32 +1378,13 @@ begin
   FreeMem(text);
   if processor.finish <> nil then processor.finish();
   if errors = 0 then obj.finish;
-  Assign(f, output);
-  if errors = 0 then
+  if errors > 0 then discard(output)
+  else if not written(output, obj.output) then
   begin
-    FileMode := 2;
-    {$I-}
-    Rewrite(f, 1);
-    size := IOResult;
-    if size = 0 then
-    begin
-      BlockWrite(f, obj.output.data^, obj.output.size);
-      size := IOResult;
-      Close(f);
-      if IOResult <> 0 then size := 1;
-      { half a file is worse than none }
-      if size <> 0 then discard(f, output);
-    end;
-    if size <> 0 then
-    begin
-      WriteLn(StdErr, 'as: cannot write ', output);
-      Halt(1);
-    end;
-    {$I+}
-  end
-  else
-  begin
-    discard(f, output);
+    { half a file is worse than none }
+    discard(output);
+    WriteLn(StdErr, 'as: cannot write ', output);
+    Halt(1);
   end;
   Result := errors;
   obj.Free;

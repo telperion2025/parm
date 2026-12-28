@@ -40,36 +40,52 @@ unit agcpumacho;
       objfile,armcode;
 
     type
-      TAArch64MachOAssembler=class(TAArch64AppleAssembler)
-       private
+      { what is the same for all object files; agcpuelf has those for ELF }
+      TAArch64ObjectAssembler=class(TAArch64AppleAssembler)
+       protected
         obj: TObjectFile;
         { the sections that do not depend on a name, once they exist }
         sections: array[TAsmSectionType] of PSection;
         { alignment that .align would have, a power of two; see aggas }
         last_align: longint;
         function Lookup(const s: TSymStr): PSymbol;
-        procedure EnterSection(atype: TAsmSectionType; const aname: string; aorder: TAsmSectionOrder);
         procedure MakeGlobal(sym: TAsmSymbol; y: PSymbol);
         procedure TranslateRegister(reg: tregister; out o: TOperand);
         procedure TranslateReference(const ref: treference; out o: TOperand; out e: TExpression; out after: TOperand; out hasafter: boolean);
         procedure TranslateInstruction(hp: taicpu);
-        procedure TranslateAlign(hp: tai_align_abstract);
-        procedure TranslateDataBlock(hp: tai_datablock);
+        procedure TranslateSection(hp: tai_section);virtual;abstract;
+        procedure TranslateAlign(hp: tai_align_abstract);virtual;abstract;
+        procedure TranslateDataBlock(hp: tai_datablock);virtual;abstract;
+        procedure TranslateSymbol(hp: tai_symbol);virtual;
+        procedure TranslateSymbolEnd(hp: tai_symbol_end);virtual;
         procedure TranslateConst(hp: tai_const);
         procedure TranslateRealConst(hp: tai_realconst);
-        procedure TranslateSymbolPair(hp: tai_symbolpair);
-        procedure TranslateDirective(hp: tai_directive);
+        procedure TranslateSymbolPair(hp: tai_symbolpair);virtual;
+        procedure TranslateDirective(hp: tai_directive);virtual;abstract;
         procedure TranslateList(p: TAsmList);
-        procedure TranslateAll;
+        procedure TranslateAll;virtual;
         procedure WriteObject;
+        function ObjectFormat: TFormat;virtual;abstract;
        public
         procedure MakeObject;override;
+      end;
+
+      TAArch64MachOAssembler=class(TAArch64ObjectAssembler)
+       protected
+        procedure EnterSection(atype: TAsmSectionType; const aname: string; aorder: TAsmSectionOrder);
+        procedure TranslateSection(hp: tai_section);override;
+        procedure TranslateAlign(hp: tai_align_abstract);override;
+        procedure TranslateDataBlock(hp: tai_datablock);override;
+        procedure TranslateDirective(hp: tai_directive);override;
+        procedure TranslateAll;override;
+        function ObjectFormat: TFormat;override;
       end;
 
   implementation
 
     uses
-      cutils,versioncmp,globals,comphook,verbose,
+      SysUtils,
+      cutils,cclasses,cstreams,versioncmp,globals,comphook,verbose,
       itcpugas;
 
     const
@@ -142,7 +158,7 @@ unit agcpumacho;
 {                             Instructions                                   }
 {****************************************************************************}
 
-    function TAArch64MachOAssembler.Lookup(const s: TSymStr): PSymbol;
+    function TAArch64ObjectAssembler.Lookup(const s: TSymStr): PSymbol;
       begin
         if s='' then
           internalerror(2026122721);
@@ -154,7 +170,7 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateRegister(reg: tregister; out o: TOperand);
+    procedure TAArch64ObjectAssembler.TranslateRegister(reg: tregister; out o: TOperand);
 
       procedure vector(size: longint; full: boolean; group: longint);
         begin
@@ -246,7 +262,7 @@ unit agcpumacho;
 
 
     { after: a post-indexed address is written as two operands }
-    procedure TAArch64MachOAssembler.TranslateReference(const ref: treference; out o: TOperand; out e: TExpression; out after: TOperand; out hasafter: boolean);
+    procedure TAArch64ObjectAssembler.TranslateReference(const ref: treference; out o: TOperand; out e: TExpression; out after: TOperand; out hasafter: boolean);
 
       procedure addsymbol;
         begin
@@ -361,7 +377,7 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateInstruction(hp: taicpu);
+    procedure TAArch64ObjectAssembler.TranslateInstruction(hp: taicpu);
       var
         ops: array[0..MAXOPERANDS+1] of TOperand;
         values: array[0..MAXOPERANDS+1] of TExpression;
@@ -535,11 +551,17 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.MakeGlobal(sym: TAsmSymbol; y: PSymbol);
+    procedure TAArch64ObjectAssembler.MakeGlobal(sym: TAsmSymbol; y: PSymbol);
       begin
         y^.global:=true;
         if sym.bind=AB_PRIVATE_EXTERN then
           y^.hidden:=true;
+      end;
+
+
+    procedure TAArch64MachOAssembler.TranslateSection(hp: tai_section);
+      begin
+        EnterSection(hp.sectype,hp.name^,hp.secorder);
       end;
 
 
@@ -575,13 +597,10 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateConst(hp: tai_const);
+    procedure TAArch64ObjectAssembler.TranslateConst(hp: tai_const);
       var
         size,kind: longint;
         e: TExpression;
-        q: qword;
-        i: int64;
-        b: byte;
       begin
         kind:=0;
         case hp.consttype of
@@ -610,41 +629,12 @@ unit agcpumacho;
               size:=1;
               kind:=obj.absolute8;
             end;
-          aitconst_uleb128bit:
-            begin
-              q:=qword(hp.value);
-              repeat
-                b:=q and $7f;
-                q:=q shr 7;
-                if q<>0 then
-                  b:=b or $80;
-                obj.emit(b,1);
-              until q=0;
-              exit;
-            end;
+          aitconst_uleb128bit,
           aitconst_sleb128bit:
-            begin
-              i:=hp.value;
-              repeat
-                b:=i and $7f;
-                i:=SarInt64(i,7);
-                if ((i=0) and (b and $40=0)) or ((i=-1) and (b and $40<>0)) then
-                  begin
-                    obj.emit(b,1);
-                    break;
-                  end;
-                obj.emit(b or $80,1);
-              until false;
-              exit;
-            end;
+            size:=0;
           else
             internalerror(2026122713);
         end;
-        if not assigned(hp.sym) then
-          begin
-            obj.emit(hp.value,size);
-            exit;
-          end;
         fillchar(e,sizeof(e),0);
         e.add:=hp.value;
         if assigned(hp.endsym) then
@@ -654,8 +644,13 @@ unit agcpumacho;
             { aggas uses .set for these }
             e.fixed:=hp.consttype in [aitconst_darwin_dwarf_delta32,aitconst_darwin_dwarf_delta64];
           end
-        else
+        else if assigned(hp.sym) then
           e.symbol:=Lookup(hp.sym.name);
+        if size=0 then
+          begin
+            obj.leb(e,hp.consttype=aitconst_sleb128bit);
+            exit;
+          end;
         obj.settle(e);
         if isnumber(e) then
           obj.emit(e.add,size)
@@ -667,7 +662,7 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateRealConst(hp: tai_realconst);
+    procedure TAArch64ObjectAssembler.TranslateRealConst(hp: tai_realconst);
       var
         s: single;
         d: double;
@@ -705,7 +700,7 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateSymbolPair(hp: tai_symbolpair);
+    procedure TAArch64ObjectAssembler.TranslateSymbolPair(hp: tai_symbolpair);
       var
         y: PSymbol;
         e: TExpression;
@@ -772,11 +767,35 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateList(p: TAsmList);
+    procedure TAArch64ObjectAssembler.TranslateSymbol(hp: tai_symbol);
+      var
+        y: PSymbol;
+        e: TExpression;
+      begin
+        y:=Lookup(hp.sym.name);
+        if hp.is_global then
+          MakeGlobal(hp.sym,y);
+        if hp.has_value then
+          begin
+            fillchar(e,sizeof(e),0);
+            e.add:=hp.value;
+            obj.assign(y,e);
+          end
+        else
+          obj.define(y);
+      end;
+
+
+    procedure TAArch64ObjectAssembler.TranslateSymbolEnd(hp: tai_symbol_end);
+      begin
+        { Mach-O does not say how large something is }
+      end;
+
+
+    procedure TAArch64ObjectAssembler.TranslateList(p: TAsmList);
       var
         hp: tai;
         y: PSymbol;
-        e: TExpression;
       begin
         last_align:=2;
         hp:=tai(p.first);
@@ -799,19 +818,7 @@ unit agcpumacho;
                     obj.define(y);
                   end;
               ait_symbol:
-                begin
-                  y:=Lookup(tai_symbol(hp).sym.name);
-                  if tai_symbol(hp).is_global then
-                    MakeGlobal(tai_symbol(hp).sym,y);
-                  if tai_symbol(hp).has_value then
-                    begin
-                      fillchar(e,sizeof(e),0);
-                      e.add:=tai_symbol(hp).value;
-                      obj.assign(y,e);
-                    end
-                  else
-                    obj.define(y);
-                end;
+                TranslateSymbol(tai_symbol(hp));
               ait_const:
                 TranslateConst(tai_const(hp));
               ait_realconst:
@@ -823,15 +830,15 @@ unit agcpumacho;
                 TranslateAlign(tai_align_abstract(hp));
               ait_section:
                 if tai_section(hp).sectype<>sec_none then
-                  EnterSection(tai_section(hp).sectype,tai_section(hp).name^,tai_section(hp).secorder);
+                  TranslateSection(tai_section(hp));
               ait_datablock:
                 TranslateDataBlock(tai_datablock(hp));
               ait_symbolpair:
                 TranslateSymbolPair(tai_symbolpair(hp));
               ait_directive:
                 TranslateDirective(tai_directive(hp));
-              { only for ELF }
-              ait_symbol_end,
+              ait_symbol_end:
+                TranslateSymbolEnd(tai_symbol_end(hp));
               { only for the text }
               ait_comment,
               ait_regalloc,
@@ -843,7 +850,7 @@ unit agcpumacho;
                 ;
               ait_stab:
                 if assigned(tai_stab(hp).str) then
-                  obj.error('stabs are not possible in Mach-O files');
+                  obj.error('stabs are not possible with the internal assembler');
               else
                 { sections are used for smart linking, never several files }
                 internalerror(2026122720);
@@ -853,13 +860,7 @@ unit agcpumacho;
       end;
 
 
-    procedure TAArch64MachOAssembler.TranslateAll;
-
-      function version(const v: tversion): longint;
-        begin
-          result:=((v.num shr 24) shl 16) or (v.num and $ffffff);
-        end;
-
+    procedure TAArch64ObjectAssembler.TranslateAll;
       var
         hal: tasmlisttype;
         i: longint;
@@ -876,6 +877,34 @@ unit agcpumacho;
         obj.absolute64:=R_ABS64;
         obj.relative32:=R_PREL32;
         obj.relative64:=R_PREL64;
+        { where an assembler starts }
+        if obj.format=ELF then
+          obj.enter('.text',-1,0)
+        else
+          obj.directive('.text');
+
+        for hal:=low(TasmlistType) to high(TasmlistType) do
+          if not current_asmdata.asmlists[hal].empty then
+            TranslateList(current_asmdata.asmlists[hal]);
+
+        for i:=0 to current_asmdata.asmsymboldict.count-1 do
+          if tasmsymbol(current_asmdata.asmsymboldict[i]).bind=AB_WEAK_EXTERNAL then
+            begin
+              y:=Lookup(tasmsymbol(current_asmdata.asmsymboldict[i]).name);
+              y^.weak:=true;
+              y^.global:=true;
+            end;
+      end;
+
+
+    procedure TAArch64MachOAssembler.TranslateAll;
+
+      function version(const v: tversion): longint;
+        begin
+          result:=((v.num shr 24) shl 16) or (v.num and $ffffff);
+        end;
+
+      begin
         if target_info.system in systems_macosx then
           begin
             obj.platform:=PLATFORM_MACOS;
@@ -890,58 +919,38 @@ unit agcpumacho;
               obj.platform:=PLATFORM_IOS;
             obj.minimum:=version(iPhoneOSVersionMin);
           end;
-        { where an assembler starts }
-        obj.directive('.text');
-
-        for hal:=low(TasmlistType) to high(TasmlistType) do
-          if not current_asmdata.asmlists[hal].empty then
-            TranslateList(current_asmdata.asmlists[hal]);
-
-        for i:=0 to current_asmdata.asmsymboldict.count-1 do
-          if tasmsymbol(current_asmdata.asmsymboldict[i]).bind=AB_WEAK_EXTERNAL then
-            begin
-              y:=Lookup(tasmsymbol(current_asmdata.asmsymboldict[i]).name);
-              y^.weak:=true;
-              y^.global:=true;
-            end;
+        inherited;
         obj.subsections:=create_smartlink_sections;
       end;
 
 
-    procedure TAArch64MachOAssembler.WriteObject;
-      var
-        f: file;
-        error: word;
+    function TAArch64MachOAssembler.ObjectFormat: TFormat;
       begin
-        {$push}{$I-}
-        assign(f,ObjFileName);
-        rewrite(f,1);
-        error:=ioresult;
-        if error<>0 then
-          begin
-            Message2(exec_e_cant_create_objectfile,ObjFileName,tostr(error));
-            exit;
-          end;
-        blockwrite(f,obj.output.data^,obj.output.size);
-        error:=ioresult;
-        close(f);
-        if error=0 then
-          error:=ioresult
-        else if ioresult<>0 then
-          ;
-        if error<>0 then
-          begin
-            Message2(exec_e_cant_create_objectfile,ObjFileName,tostr(error));
-            { half a file is worse than none }
-            erase(f);
-            if ioresult<>0 then
-              ;
-          end;
-        {$pop}
+        result:=MACHO;
       end;
 
 
-    procedure TAArch64MachOAssembler.MakeObject;
+    procedure TAArch64ObjectAssembler.WriteObject;
+      var
+        f: tcstream;
+        good: boolean;
+      begin
+        { not a file of the RTL, whose names have at most 255 characters }
+        f:=CFileStreamClass.Create(ObjFileName,fmCreate);
+        good:=CStreamError=0;
+        if good then
+          good:=f.Write(obj.output.data^,obj.output.size)=obj.output.size;
+        f.free;
+        if not good then
+          begin
+            Message2(exec_e_cant_create_objectfile,ObjFileName,tostr(CStreamError));
+            { half a file is worse than none }
+            DeleteFile(ObjFileName);
+          end;
+      end;
+
+
+    procedure TAArch64ObjectAssembler.MakeObject;
       var
         old: tfileposinfo;
         errors: longint;
@@ -964,7 +973,7 @@ unit agcpumacho;
         errors:=status.errorcount;
         LastSecType:=sec_none;
         fillchar(sections,sizeof(sections),0);
-        obj:=TObjectFile.create(MACHO,EM_AARCH64);
+        obj:=TObjectFile.create(ObjectFormat,EM_AARCH64);
         current_object:=obj;
         TranslateAll;
         if status.errorcount=errors then

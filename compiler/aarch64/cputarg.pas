@@ -63,6 +63,7 @@ implementation
     {$endif}
     {$ifndef NOAGCPUMACHO}
       ,agcpumacho
+      ,agcpuelf
     {$endif}
 
 {**************************************

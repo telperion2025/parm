@@ -940,7 +940,7 @@ unit i_linux;
             Cprefix      : '';
             newline      : #10;
             dirsep       : '/';
-            assem        : as_gas;
+            assem        : as_aarch64_elf64;
             assemextern  : as_gas;
             link         : ld_none;
             linkextern   : ld_linux;
