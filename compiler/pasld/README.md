@@ -43,6 +43,7 @@ for Gioconda, as before.
 - `--gc-sections`, `--as-needed`, `--whole-archive`, `-Bsymbolic`,
   `--export-dynamic`, `-rpath`, `-soname`, `-z now`, `-z relro`, `-Map`, `-s`,
   `-S` and others
+- `--build-id`; every kind of hash is SHA-1
 - linker scripts as far as `INPUT`, `GROUP`, `SEARCH_DIR`, `ENTRY` and the
   lists of names in version scripts and in the scripts the compiler writes
 - C++: groups of sections, weak symbols, tables for exceptions

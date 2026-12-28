@@ -42,6 +42,8 @@ type
     loader: string;             { the dynamic linker }
     soname, rpath, init, fini: string;
     needed: TNames;             { undefined symbols to begin with: -u }
+    buildid: string;            { its bytes; empty for none. If hashid, those of a hash go there }
+    hashid: Boolean;
   end;
 
 { makes a program as the command line of GNU's linker would. False if that
@@ -165,7 +167,7 @@ var
   maxpage: QWord;
   tlsaddr, tlssize, tlsfile, tlsalign, tlsoffset: QWord;
   relroend: QWord;
-  sInterp, sHash, sDynsym, sDynstr, sVersym, sVerneed, sRela, sRelaplt, sFramehdr, sFrames, sPlt, sGot, sGotplt, sDynamic, sCopies: PSection;
+  sInterp, sHash, sDynsym, sDynstr, sVersym, sVerneed, sRela, sRelaplt, sFramehdr, sFrames, sPlt, sGot, sGotplt, sDynamic, sCopies, sBuildid: PSection;
   nframes: LongInt;
   verneed: string;
   verneeds: LongInt;
@@ -185,6 +187,8 @@ begin
   o.execstack := False;
   o.oldrpath := False;
   o.norelax := False;
+  o.buildid := '';
+  o.hashid := False;
   o.loader := '';
   o.soname := '';
   o.rpath := '';
@@ -1691,6 +1695,76 @@ begin
     end;
 end;
 
+{ ---- the number of this very program ---- }
+
+{$push}{$Q-}{$R-}
+type
+  TSha = record
+    h: array[0..4] of LongWord;
+    rest: array[0..63] of Byte;
+    used: LongInt;
+    count: QWord;
+  end;
+
+procedure shablock(var c: TSha; p: PByte);
+var w: array[0..79] of LongWord; i: LongInt; a, b, d, e, f, k, t, x: LongWord;
+begin
+  for i := 0 to 15 do begin Move(p[i * 4], x, 4); w[i] := BEtoN(x); end;
+  for i := 16 to 79 do w[i] := RolDWord(w[i - 3] xor w[i - 8] xor w[i - 14] xor w[i - 16], 1);
+  a := c.h[0]; b := c.h[1]; x := c.h[2]; d := c.h[3]; e := c.h[4];
+  for i := 0 to 79 do
+  begin
+    case i div 20 of
+      0: begin f := (b and x) or (not b and d); k := $5A827999; end;
+      1: begin f := b xor x xor d; k := $6ED9EBA1; end;
+      2: begin f := (b and x) or (b and d) or (x and d); k := $8F1BBCDC; end;
+    else begin f := b xor x xor d; k := $CA62C1D6; end;
+    end;
+    t := RolDWord(a, 5) + f + e + k + w[i];
+    e := d;
+    d := x;
+    x := RolDWord(b, 30);
+    b := a;
+    a := t;
+  end;
+  Inc(c.h[0], a); Inc(c.h[1], b); Inc(c.h[2], x); Inc(c.h[3], d); Inc(c.h[4], e);
+end;
+
+procedure shaadd(var c: TSha; p: PByte; n: Int64);
+var k: LongInt;
+begin
+  Inc(c.count, n);
+  while n > 0 do
+  begin
+    if (c.used = 0) and (n >= 64) then begin shablock(c, p); Inc(p, 64); Dec(n, 64); Continue; end;
+    k := 64 - c.used;
+    if k > n then k := n;
+    Move(p^, c.rest[c.used], k);
+    Inc(c.used, k); Inc(p, k); Dec(n, k);
+    if c.used = 64 then begin shablock(c, @c.rest); c.used := 0; end;
+  end;
+end;
+
+{ SHA-1 of both pieces }
+function sha(const pieces: array of Pointer; const sizes: array of Int64): string;
+const FIRST: array[0..4] of LongWord = ($67452301, $EFCDAB89, $98BADCFE, $10325476, $C3D2E1F0);
+var c: TSha; i: LongInt; b: Byte; bits: QWord; x: LongWord;
+begin
+  c.h := FIRST;
+  c.used := 0;
+  c.count := 0;
+  for i := 0 to High(pieces) do shaadd(c, pieces[i], sizes[i]);
+  bits := NtoBE(QWord(c.count * 8));
+  b := $80;
+  shaadd(c, @b, 1);
+  b := 0;
+  while c.used <> 56 do shaadd(c, @b, 1);
+  shaadd(c, @bits, 8);
+  SetLength(Result, 20);
+  for i := 0 to 4 do begin x := NtoBE(c.h[i]); Move(x, Result[i * 4 + 1], 4); end;
+end;
+{$pop}
+
 { ---- the whole ---- }
 
 procedure collect;
@@ -1773,6 +1847,7 @@ begin
   statictls := False;
   sInterp := nil; sHash := nil; sDynsym := nil; sDynstr := nil; sVersym := nil; sVerneed := nil; sRela := nil;
   sRelaplt := nil; sFramehdr := nil; sFrames := nil; sPlt := nil; sGot := nil; sGotplt := nil; sDynamic := nil; sCopies := nil;
+  sBuildid := nil;
   provide;
   start := known(PChar(entry));
   if not opt.shared and ((start = nil) or not start^.defined or (start^.lib <> nil)) then fail('nothing defines ' + entry);
@@ -1845,6 +1920,8 @@ begin
     if QWord(sCopies^.align) > x^.align then x^.align := sCopies^.align;
   end;
   for i := 0 to High(outs) do if outs[i]^.part in [P_PREINITS, P_INITS, P_FINIS] then order(outs[i]);
+  if opt.buildid <> '' then
+    sBuildid := make('.note.gnu.build-id', P_NOTE, SHT_NOTE, SHF_ALLOC, 16 + up(Length(opt.buildid), 4), 4, 0);
   if gotwords > 0 then sGot := make('.got', P_GOT, SHT_PROGBITS, SHF_ALLOC or SHF_WRITE, gotwords * 8, 8, 8);
   k := P_GOTPLT;
   if opt.now or not dynamic then k := P_GOTPLTNOW;
@@ -2040,6 +2117,16 @@ begin
   end;
   pieces[0] := image;
   pieces[1] := heads;
+  if sBuildid <> nil then
+  begin
+    p := image + outof(sBuildid)^.offset;
+    PLongWord(p)[0] := 4;
+    PLongWord(p)[1] := Length(opt.buildid);
+    PLongWord(p)[2] := 3;         { NT_GNU_BUILD_ID }
+    PLongWord(p)[3] := $554E47;   { GNU }
+    if opt.hashid then opt.buildid := sha(pieces, sizes);
+    Move(opt.buildid[1], p[16], Length(opt.buildid));
+  end;
   save(pieces, sizes);
   FreeMem(heads);
   FreeMem(image);
@@ -2047,6 +2134,31 @@ begin
 end;
 
 { ---- as GNU's linker is asked ---- }
+
+{ what --build-id= says. Every kind of hash is SHA-1 here }
+function buildid(const style: string; out hash: Boolean): string;
+var i, v, code: LongInt;
+begin
+  Result := '';
+  hash := False;
+  case style of
+    'none': ;
+    '', 'sha1', 'md5', 'uuid', 'tree', 'fast':
+      begin
+        hash := True;
+        SetLength(Result, 20);
+        FillChar(Result[1], 20, 0);
+      end;
+  else
+    if (Copy(style, 1, 2) <> '0x') or (Length(style) < 4) or Odd(Length(style)) then fail('--build-id=' + style + ' is not known to this linker');
+    for i := 1 to Length(style) div 2 - 1 do
+    begin
+      Val('$' + Copy(style, i * 2 + 1, 2), v, code);
+      if code <> 0 then fail('--build-id=' + style + ': that is not a number');
+      Result := Result + Chr(v);
+    end;
+  end;
+end;
 
 procedure parse(const args: TNames; var o: TElfOptions);
 var
@@ -2126,10 +2238,11 @@ begin
       'relax': o.norelax := False;
       'no-relax': o.norelax := True;
       't', 'trace', 'verbose': verbose := True;
+      'build-id': begin o.buildid := buildid(value, o.hashid); end;
       { what is so anyway, or makes no difference here }
       'eh-frame-hdr', 'start-group', '(', 'end-group', ')', 'nostdlib', 'no-pie', 'no-dynamic-linker', 'x', 'X', 'discard-all',
       'discard-locals', 'EL', 'g', 'O0', 'O1', 'O2', 'O3', 'fatal-warnings', 'no-fatal-warnings', 'warn-common', 'sort-common',
-      'no-ld-generated-unwind-info', 'allow-shlib-undefined', 'no-allow-shlib-undefined', 'build-id', 'hash-style',
+      'no-ld-generated-unwind-info', 'allow-shlib-undefined', 'no-allow-shlib-undefined', 'hash-style',
       'no-warn-rwx-segments', 'no-warn-execstack', 'warn-rwx-segments', 'demangle', 'no-demangle', 'fix-cortex-a53-835769', 'v', 'compress-debug-sections': ;
       'fix-cortex-a53-843419': ;
       'pie', 'pic-executable': fail('-pie is not supported');
