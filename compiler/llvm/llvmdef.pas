@@ -778,7 +778,7 @@ implementation
       end;
 
 
-    procedure llvmaddencodedparaloctype(hp: tparavarsym; proccalloption: tproccalloption; withparaname, withattributes: boolean; var first: boolean; var encodedstr: TSymStr);
+    procedure llvmaddencodedparaloctype(hp: tparavarsym; def: tabstractprocdef; withparaname, withattributes: boolean; var first: boolean; var encodedstr: TSymStr);
       var
         para: PCGPara;
         paraloc: PCGParaLocation;
@@ -787,7 +787,7 @@ implementation
         usedef: tdef;
         firstloc: boolean;
       begin
-        if (proccalloption in cdecl_pocalls) and
+        if (def.proccalloption in cdecl_pocalls) and
            is_array_of_const(hp.vardef) then
           begin
             if not first then
@@ -817,7 +817,7 @@ implementation
           if (hp.vardef=llvm_metadatatype) or
              not((llvmflag_opaque_ptr in llvmversion_properties[current_settings.llvmversion]) and
                  ((vo_is_funcret in hp.varoptions) or
-                  paramanager.push_addr_param(hp.varspez,hp.vardef,proccalloption) or
+                  paramanager.push_addr_param(hp.varspez,hp.vardef,def.proccalloption) or
                   llvmbyvalparaloc(paraloc))) then
             llvmaddencodedtype_intern(usedef,[],encodedstr)
           else
@@ -854,7 +854,7 @@ implementation
                       encodedstr:=encodedstr+' noalias nocapture';
                 end;
             end
-          else if not paramanager.push_addr_param(hp.varspez,hp.vardef,proccalloption) and
+          else if not paramanager.push_addr_param(hp.varspez,hp.vardef,def.proccalloption) and
              llvmbyvalparaloc(paraloc) then
             begin
               if not (llvmflag_opaque_ptr in llvmversion_properties[current_settings.llvmversion]) then
@@ -870,12 +870,17 @@ implementation
                 end
             end
           else if withattributes and
-             paramanager.push_addr_param(hp.varspez,hp.vardef,proccalloption) then
+             paramanager.push_addr_param(hp.varspez,hp.vardef,def.proccalloption) then
             begin
-              { it's not valid to take the address of a parameter and store it for
-                use past the end of the function call (since the address can always
-                be on the stack and become invalid later) }
-              encodedstr:=encodedstr+' nocapture';
+              { a routine may store the address of a parameter passed by
+                reference and use it after it returned, as long as the variable
+                still exists (e.g. a variant that refers to another variant).
+                That is not possible for the copy of a value parameter, and the
+                routines called by the compiler itself don't do it. LLVM finds
+                out by itself for routines whose code it can see }
+              if (hp.varspez=vs_value) or
+                 (po_compilerproc in def.procoptions) then
+                encodedstr:=encodedstr+' nocapture';
               { open array/array of const/variant array may be a valid pointer but empty }
               if not is_special_array(hp.vardef) and
                  { e.g. empty records }
@@ -992,7 +997,7 @@ implementation
         for paranr:=0 to def.paras.count-1 do
           begin
             hp:=tparavarsym(def.paras[paranr]);
-            llvmaddencodedparaloctype(hp,def.proccalloption,pddecltype in [lpd_def],not(pddecltype in [lpd_procvar,lpd_alias]),first,encodedstr);
+            llvmaddencodedparaloctype(hp,def,pddecltype in [lpd_def],not(pddecltype in [lpd_procvar,lpd_alias]),first,encodedstr);
           end;
         if po_varargs in def.procoptions then
           begin

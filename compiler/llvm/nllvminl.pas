@@ -107,7 +107,31 @@ implementation
         lefttemp,
         resulttemp: ttempcreatenode;
         stat: tstatementnode;
+        intrinsic: string[40];
       begin
+        { abs(-0.0) and the abs of a NaN with the sign bit set have to clear the
+          sign, which a comparison with zero does not do }
+        intrinsic:='';
+        if left.resultdef.typ=floatdef then
+          case tfloatdef(left.resultdef).floattype of
+            s32real:
+              intrinsic:='llvm_fabs_f32';
+            s64real:
+              intrinsic:='llvm_fabs_f64';
+            s80real,sc80real:
+              intrinsic:='llvm_fabs_f80';
+            s128real:
+              intrinsic:='llvm_fabs_f128';
+            else
+              ;
+          end;
+        if intrinsic<>'' then
+          begin
+            result:=ctypeconvnode.create_internal(
+              ccallnode.createintern(intrinsic,ccallparanode.create(left,nil)),resultdef);
+            left:=nil;
+            exit;
+          end;
         result:=internalstatements(stat);
         lefttemp:=ctempcreatenode.create(left.resultdef,left.resultdef.size,tt_persistent,true);
         { assigned twice -> will be spilled if put in register }

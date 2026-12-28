@@ -1,5 +1,4 @@
-
-
+{ %OPT=-OoNORELAXFP }
 { Converting 64-bit integers with more than 53 significant bits to double-precision
   floating point format is subject to rounding. Hence result depends on rounding mode.
   The same goes for 32-bit integers with more than 23 significant bits converted to

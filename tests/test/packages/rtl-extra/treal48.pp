@@ -1,3 +1,4 @@
+{ %OPT=-OoNORELAXFP }
 { Double2Real rounds to nearest, flushes tiny values to zero and overflows, issue #30714 }
 program treal48;
 

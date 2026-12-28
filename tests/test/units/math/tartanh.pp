@@ -1,3 +1,4 @@
+{ %OPT=-OoNORELAXFP }
 { ArTanH and LnXP1 for tiny, moderate, near-pole and special arguments, issue #41972 }
 program tartanh;
 

@@ -212,7 +212,9 @@ implementation
   function llvm_constrainedexceptmodestring: ansistring;
     begin
       if not llvm_default_fpenv then
-        result:='fpexcept.maytrap'
+        { not maytrap: with that, LLVM removes operations whose result is not
+          used, even if they set an exception flag or have to raise an exception }
+        result:='fpexcept.strict'
       else
         result:='fpexcept.ignore'
     end;

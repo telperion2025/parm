@@ -482,6 +482,15 @@ implementation
         begin
           { field corresponding to this offset }
           field:=trecordsymtable(arrconstdatadef.symtable).findfieldbyoffset(ll.ofs);
+          { can happen after an error, e.g. if the element type isn't completely
+            defined yet }
+          if not assigned(field) then
+            begin
+              if ErrorCount=0 then
+                internalerror(2026122602);
+              emit_tai(tai_const.Create_nil_dataptr,arrdef);
+              exit;
+            end;
           { pointerdef to the string data array }
           dataptrdef:=cpointerdef.getreusable(field.vardef);
           { the fields of the resourcestring record are declared as ansistring }
@@ -753,7 +762,12 @@ implementation
       inherited;
       if (llvmflag_opaque_ptr in llvmversion_properties[current_settings.llvmversion]) and
          is_address(fromdef) and
-         is_address(todef) then
+         is_address(todef) and
+         { a getelementptr gets its source element type from its operand, so the
+           typecast must remain visible in that case }
+         not(assigned(flast_added_tai) and
+             (flast_added_tai.typ=ait_llvmins) and
+             (taillvm(flast_added_tai).llvmopcode=la_getelementptr)) then
         exit;
       { special case: procdef -> procvardef/pointerdef: must take address of
         the procdef }

@@ -133,7 +133,10 @@ implementation
               def. LLVM can take the original def into account to load certain
               registers, so if we use a wrong def this can result in wrong code
               generation. }
-           asmsym:=current_asmdata.RefAsmSymbol(overrideprocnamedef.mangledname,AT_FUNCTION);
+           if not(po_weakexternal in overrideprocnamedef.procoptions) then
+             asmsym:=current_asmdata.RefAsmSymbol(overrideprocnamedef.mangledname,AT_FUNCTION)
+           else
+             asmsym:=current_asmdata.WeakRefAsmSymbol(overrideprocnamedef.mangledname,AT_FUNCTION);
            if not asmsym.declared then
              begin
                current_asmdata.AsmLists[al_imports].Concat(taillvmdecl.createdecl(asmsym,symtableprocentry,overrideprocnamedef,nil,sec_code,overrideprocnamedef.alignment));
