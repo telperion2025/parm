@@ -1053,6 +1053,12 @@ begin
   Replace(cmdstr,'$LTO',ltostr);
   Replace(cmdstr,'$RPATH',rpathstr);
   Replace(cmdstr,'$GCSECTIONS',GCSectionsStr);
+
+  { create eh_frame_hdr section? Without it, exceptions raised in the library
+    cannot be caught }
+  if tf_use_psabieh in target_info.flags then
+    cmdstr:=cmdstr+ ' --eh-frame-hdr';
+
   success:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
 
 { Strip the library ? }

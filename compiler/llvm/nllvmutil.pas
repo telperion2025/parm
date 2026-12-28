@@ -408,7 +408,10 @@ implementation
 
   class procedure tllvmnodeutils.RegisterModuleInitFunction(pd: tprocdef);
     begin
-      current_module.llvminitprocs.add(pd);
+      { elsewhere, the startup code of a library calls this routine. Making it
+        a constructor as well would initialise the units of the library twice }
+      if target_info.system in systems_darwin then
+        current_module.llvminitprocs.add(pd);
     end;
 
 

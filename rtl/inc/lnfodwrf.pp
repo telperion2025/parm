@@ -239,6 +239,9 @@ var
   { the offset and size of the DWARF debug_info section in the file }
   Dwarf_Debug_Info_Section_Offset,
   Dwarf_Debug_Info_Section_Size,
+  { the offset and size of the DWARF debug_str section in the file }
+  Dwarf_Debug_Str_Section_Offset,
+  Dwarf_Debug_Str_Section_Size,
   { the offset and size of the DWARF debug_aranges section in the file }
   Dwarf_Debug_Aranges_Section_Offset,
   Dwarf_Debug_Aranges_Section_Size,
@@ -562,9 +565,20 @@ begin
   e.processaddress:=ptruint(baseaddr)-e.processaddress;
   if FindExeSection(e,'.debug_line',Dwarf_Debug_Line_Section_offset,dwarf_Debug_Line_Section_size) and
     FindExeSection(e,'.debug_info',Dwarf_Debug_Info_Section_offset,dwarf_Debug_Info_Section_size) and
-    FindExeSection(e,'.debug_abbrev',Dwarf_Debug_Abbrev_Section_offset,dwarf_Debug_Abbrev_Section_size) and
-    FindExeSection(e,'.debug_aranges',Dwarf_Debug_Aranges_Section_offset,dwarf_Debug_Aranges_Section_size) then
+    FindExeSection(e,'.debug_abbrev',Dwarf_Debug_Abbrev_Section_offset,dwarf_Debug_Abbrev_Section_size) then
   begin
+    { this section is only an index, several compilers do not write it }
+    if not FindExeSection(e,'.debug_aranges',Dwarf_Debug_Aranges_Section_offset,dwarf_Debug_Aranges_Section_size) then
+      begin
+        Dwarf_Debug_Aranges_Section_offset:=0;
+        Dwarf_Debug_Aranges_Section_size:=0;
+      end;
+    { only if names are stored in it instead of in .debug_info }
+    if not FindExeSection(e,'.debug_str',Dwarf_Debug_Str_Section_offset,dwarf_Debug_Str_Section_size) then
+      begin
+        Dwarf_Debug_Str_Section_offset:=0;
+        Dwarf_Debug_Str_Section_size:=0;
+      end;
     lastopendwarf:=true;
     OpenDwarf:=true;
     DEBUG_WRITELN('.debug_line starts at offset $',hexstr(Dwarf_Debug_Line_Section_offset,8),' with a size of ',Dwarf_Debug_Line_Section_Size,' Bytes');
@@ -1251,6 +1265,7 @@ begin
             (state.address > addr)) then
           break;
         first_row := false;
+        prev_line := 0;
       end;
 
       { the previous row contains addr }
@@ -1258,7 +1273,10 @@ begin
          ((state.segment = segment) and
           (state.address > addr)) then
         found:=true
-      else
+      { line 0 means that the code does not belong to a particular line, e.g.
+        because the compiler moved or merged it -> keep the line before it }
+      else if (state.line <> 0) or
+              (prev_line = 0) then
         begin
           { save line information }
           prev_file := state.file_id;
@@ -1461,9 +1479,11 @@ var
   high_pc,
   low_pc : QWord;
   temp_length : DWord;
-  unit_length : QWord;
+  unit_length,
+  name_offset : QWord;
   name : ShortString;
   level : Integer;
+  high_pc_is_size : Boolean;
 
 { Skips an attribute value, returns false for an unknown form }
 function SkipAttr(var er: TEReader; form : QWord) : Boolean;
@@ -1659,7 +1679,9 @@ begin
         begin
           low_pc:=1;
           high_pc:=0;
+          high_pc_is_size:=false;
           name:='';
+          name_offset:=high(name_offset);
           for i:=PtrInt(curAbbrev^.firstAttr) to PtrInt(curAbbrev^.firstAttr)+PtrInt(curAbbrev^.nAttrs)-1 do
             case abbrevs.Attrs[i].attr or uint32(abbrevs.Attrs[i].form) shl 8 of { Dispatch on attr and form at once. }
               $11 or DW_FORM_addr shl 8: { DW_AT_low_pc }
@@ -1672,19 +1694,62 @@ begin
                   high_pc:=0;
                   er.ReadNext(high_pc,header64.address_size);
                 end;
+              { since DWARF 4, a constant is the size of the routine }
+              $12 or DW_FORM_data1 shl 8,
+              $12 or DW_FORM_data2 shl 8,
+              $12 or DW_FORM_data4 shl 8,
+              $12 or DW_FORM_data8 shl 8:
+                begin
+                  high_pc:=0;
+                  case abbrevs.Attrs[i].form of
+                    DW_FORM_data1: high_pc:=er.ReadNext;
+                    DW_FORM_data2: high_pc:=er.ReadUHalf;
+                    DW_FORM_data4:
+                      begin
+                        er.ReadNext(o,sizeof(o));
+                        high_pc:=o;
+                      end;
+                    else
+                      er.ReadNext(high_pc,sizeof(high_pc));
+                  end;
+                  high_pc_is_size:=true;
+                end;
+              $12 or DW_FORM_udata shl 8:
+                begin
+                  high_pc:=er.ReadULEB128;
+                  high_pc_is_size:=true;
+                end;
               $3 or DW_FORM_string shl 8: { DW_AT_name; avoid that we accidentally read an DW_FORM_strp entry }
                 begin
                   er.ReadString(@name);
                 end;
+              $3 or DW_FORM_strp shl 8: { DW_AT_name; an offset in .debug_str }
+                if isdwarf64 then
+                  er.ReadNext(name_offset,sizeof(name_offset))
+                else
+                  begin
+                    er.ReadNext(o,sizeof(o));
+                    name_offset:=o;
+                  end;
               else
                 if not SkipAttr(er, abbrevs.Attrs[i].form) then
                   exit;
             end;
+          if high_pc_is_size then
+            high_pc:=low_pc+high_pc;
           DEBUG_WRITELN('Got DW_TAG_subprogram with low pc = $',hexStr(low_pc,header64.address_size*2),', high pc = $',hexStr(high_pc,header64.address_size*2),', name = ',name);
           if (addr>=low_pc) and (addr<high_pc) then
             begin
               found:=true;
+              { reading it moves er away from .debug_info, but nothing more
+                has to be read from there }
+              if name_offset<Dwarf_Debug_Str_Section_Size then
+                begin
+                  er.SetRange(Dwarf_Debug_Str_Section_Offset+name_offset,Dwarf_Debug_Str_Section_Size-name_offset);
+                  er.ReadString(@name);
+                end;
               func:=name;
+              exit;
             end;
         end
       else
