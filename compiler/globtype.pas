@@ -398,7 +398,9 @@ interface
          }
          cs_opt_relaxfp,
          { let loops handle several items of an array at once, see optvect }
-         cs_opt_vectorize
+         cs_opt_vectorize,
+         { keep parts of local arrays and records in registers during loops, see optscalar }
+         cs_opt_scalarreplace
        );
        toptimizerswitches = set of toptimizerswitch;
 
@@ -472,7 +474,8 @@ interface
          'ORDERFIELDS','FASTMATH','DEADVALUES','REMOVEEMPTYPROCS',
          'CONSTPROP',
          'DEADSTORE','FORCENOSTACKFRAME','USELOADMODIFYSTORE',
-         'UNUSEDPARA','CONSTS','FORLOOP','RELAXFP','VECTORIZE'
+         'UNUSEDPARA','CONSTS','FORLOOP','RELAXFP','VECTORIZE',
+         'SCALARREPLACE'
        );
        WPOptimizerSwitchStr : array [twpoptimizerswitch] of string[14] = (
          'DEVIRTCALLS','OPTVMTS','SYMBOLLIVENESS'

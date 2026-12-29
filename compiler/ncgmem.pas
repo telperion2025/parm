@@ -87,7 +87,7 @@ implementation
       symconst,symbase,symdef,symsym,symtable,defutil,paramgr,
       aasmbase,aasmdata,
       procinfo,pass_2,parabase,
-      ncon,nadd,nutils,
+      ncon,nadd,ncnv,nutils,
       cgobj,hlcgobj,
       objcgutl;
 
@@ -874,6 +874,7 @@ implementation
          offsetdec,
          extraoffset : ASizeInt;
          rightp      : pnode;
+         hindex      : tnode;
          newsize  : tcgsize;
          mulsize,
          bytemulsize : ASizeInt;
@@ -1106,6 +1107,24 @@ implementation
                 begin
                    extraoffset:=0;
                    rightp:=actualtargetnode(@right);
+                   { i+1 might be converted to an unsigned type because it can't be negative,
+                     but i can }
+                   if (rightp<>@right) and
+                      is_signed(rightp^.resultdef) and not is_signed(right.resultdef) then
+                     begin
+                       { the index as it was before the conversion can be used,
+                         unless the program asks for the conversion }
+                       hindex:=right;
+                       while (hindex<>rightp^) and not(nf_explicit in hindex.flags) do
+                         hindex:=ttypeconvnode(hindex).left;
+                       if hindex=rightp^ then
+                         begin
+                           rightp^:=nil;
+                           right.free;
+                           right:=hindex;
+                         end;
+                       rightp:=@right;
+                     end;
                    if rightp^.nodetype=addn then
                      begin
                         if taddnode(rightp^).right.nodetype=ordconstn then

@@ -49,7 +49,9 @@ interface
          lnf_simplify_processing,
          { set if in a for loop the counter is not used, so an easier exit check
            can be carried out }
-         lnf_counter_not_used);
+         lnf_counter_not_used,
+         { only used in optscalar: the loop will be written out }
+         lnf_unroll);
        tloopflags = set of tloopflag;
 
     const

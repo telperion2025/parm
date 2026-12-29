@@ -114,7 +114,8 @@ unit optconstprop;
             tree_modified:=tree_modified or tree_modified2;
 
             { but we have to check if left writes to the currently searched variable ... }
-            written:=foreachnodestatic(pm_postprocess, tassignmentnode(n).left, @check_written, tassignmentnode(arg).left);
+            written:=foreachnodestatic(pm_postprocess, tassignmentnode(n).left, @check_written, tassignmentnode(arg).left) or
+              might_change_indirectly(tassignmentnode(arg).left, n);
             { ... if this is the case, we have to stop searching }
             result:=result and not(written);
           end
@@ -146,7 +147,8 @@ unit optconstprop;
                     { if it is a temprefn or its address is not taken in case of loadn }
                       ((tassignmentnode(arg).left.nodetype=temprefn) or not(tabstractvarsym(tloadnode(tassignmentnode(arg).left).symtableentry).addr_taken)) and
                       { and no definition in the loop? }
-                      not(tassignmentnode(arg).left.optinfo^.index in tfornode(n).t2.optinfo^.defsum) then
+                      not(tassignmentnode(arg).left.optinfo^.index in tfornode(n).t2.optinfo^.defsum) and
+                      not(might_change_indirectly(tassignmentnode(arg).left, tfornode(n).t2)) then
                       begin
                         result:=replaceBasicAssign(tfornode(n).t2, arg, tree_modified3);
                         tree_modified:=tree_modified or tree_modified3;

@@ -169,7 +169,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optvect,
+       optloop,optscalar,optvect,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1203,6 +1203,8 @@ implementation
         i : integer;
         UserCode : TNode;
       begin
+        if lifewarnings_done then
+          exit;
         lifewarnings_done:=true;
         { when life info is available, we can give more sophisticated warning about uninitialized
           variables ...
@@ -1278,6 +1280,13 @@ implementation
                  end;
                { Don't re-run constant propagation as redoing DFA info didn't
                  actually change any nodes }
+             end;
+
+           if (cs_opt_scalarreplace in current_settings.optimizerswitches) and
+            ReplaceScalarsInLoops(code,@give_life_warnings) then
+             begin
+               dfabuilder.redodfainfo(code);
+               RedoDFA:=false;
              end;
 
            if (cs_opt_vectorize in current_settings.optimizerswitches) and

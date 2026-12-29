@@ -1069,7 +1069,9 @@ const
             { multiplication by -1? Convert it into an unary minus if the other conversions before failed, don't do
               it before the folding above, see #40448 }
             if (tordconstnode(right).value = -1) and (nodetype=muln) then
-              result := ctypeconvnode.create_internal(cunaryminusnode.create(PruneKeepLeft()),ld);
+              { as above: it might be a 32*32 to 64 bit multiplication }
+              result := ctypeconvnode.create_internal(cunaryminusnode.create(
+                ctypeconvnode.create_internal(PruneKeepLeft(),resultdef)),resultdef);
 
             if assigned(result) then
               exit;
@@ -1780,27 +1782,25 @@ const
                       end;
                   end;
 
-                { convert a+const1-const2 into a+const1+(-const2) so it is folded later on }
-                if (left.nodetype=addn) and
-                  (nodetype=subn) and
+                { fold a+const1-const2 and a-const1+const2; it has to be done in one step because
+                  a+(-const1) is changed back into a-const1 }
+                if (((left.nodetype=addn) and (nodetype=subn)) or
+                    ((left.nodetype=subn) and (nodetype=addn))) and
                   (cs_opt_fastmath in current_settings.optimizerswitches) and (rt=realconstn) and (taddnode(left).right.nodetype=realconstn) and
                   (compare_defs(resultdef,ld,nothingn)=te_exact) then
                   begin
-                    Result:=getcopy;
-                    Result.nodetype:=addn;
-                    taddnode(result).right:=cunaryminusnode.create(taddnode(result).right);
-                    exit;
-                  end;
-
-                { convert a-const1+const2 into a+(-const1)+const2 so it is folded later on }
-                if (left.nodetype=subn) and
-                  (nodetype=addn) and
-                  (cs_opt_fastmath in current_settings.optimizerswitches) and (rt=realconstn) and (taddnode(left).right.nodetype=realconstn) and
-                  (compare_defs(resultdef,ld,nothingn)=te_exact) then
-                  begin
-                    Result:=getcopy;
-                    taddnode(Result).left.nodetype:=addn;
-                    taddnode(taddnode(Result).left).right:=cunaryminusnode.create(taddnode(taddnode(Result).left).right);
+                    lvd:=trealconstnode(taddnode(left).right).value_real;
+                    rvd:=trealconstnode(right).value_real;
+                    if nodetype=subn then
+                      rvd:=-rvd
+                    else
+                      lvd:=-lvd;
+                    t:=crealconstnode.create(lvd+rvd,resultdef);
+                    if nf_is_currency in flags then
+                      include(t.flags,nf_is_currency);
+                    result:=caddnode.create_internal(addn,taddnode(left).left.getcopy,t);
+                    if nf_is_currency in flags then
+                      include(result.flags,nf_is_currency);
                     exit;
                   end;
 
@@ -4706,6 +4706,14 @@ const
 
 
     function taddnode.try_fma(ld,rd : tdef) : tnode;
+
+      { -n with the type of n, also if excess precision is allowed }
+      function negated(n : tnode) : tnode;
+        begin
+          result:=cunaryminusnode.create(n);
+          exclude(result.localswitches,cs_excessprecision);
+        end;
+
       var
         inlinennr : tinlinenumber;
       begin
@@ -4758,7 +4766,7 @@ const
             if left.nodetype=muln then
               begin
                 if nodetype=subn then
-                  result:=cinlinenode.create(inlinennr,false,ccallparanode.create(cunaryminusnode.create(right),
+                  result:=cinlinenode.create(inlinennr,false,ccallparanode.create(negated(right),
                     ccallparanode.create(taddnode(left).right,
                     ccallparanode.create(taddnode(left).left,nil
                     ))))
@@ -4775,7 +4783,7 @@ const
               begin
                 if nodetype=subn then
                   result:=cinlinenode.create(inlinennr,false,ccallparanode.create(left,
-                    ccallparanode.create(cunaryminusnode.create(taddnode(right).right),
+                    ccallparanode.create(negated(taddnode(right).right),
                     ccallparanode.create(taddnode(right).left,nil
                     ))))
                 else
@@ -4792,7 +4800,7 @@ const
                 if node_complexity(tinlinenode(left).left)=0 then
                   begin
                     if nodetype=subn then
-                      result:=cinlinenode.create(inlinennr,false,ccallparanode.create(cunaryminusnode.create(right),
+                      result:=cinlinenode.create(inlinennr,false,ccallparanode.create(negated(right),
                         ccallparanode.create(tinlinenode(left).left.getcopy,
                         ccallparanode.create(tinlinenode(left).left.getcopy,nil
                         ))))
@@ -4811,7 +4819,7 @@ const
                   begin
                     if nodetype=subn then
                       result:=cinlinenode.create(inlinennr,false,ccallparanode.create(left,
-                        ccallparanode.create(cunaryminusnode.create(tinlinenode(right).left.getcopy),
+                        ccallparanode.create(negated(tinlinenode(right).left.getcopy),
                         ccallparanode.create(tinlinenode(right).left.getcopy,nil
                         ))))
                     else
