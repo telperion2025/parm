@@ -74,6 +74,7 @@ Interface
         function PostPeepholeOptAND(var p: tai): Boolean;
         function FlagsUsedAfterJump(jump: tai): boolean;
         function MergeCompareAndJump(jump: tai): boolean;
+        function PostPeepholeOptLDR(var p: tai): boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
         function PostPeepholeOptTST(var p: tai): Boolean;
         function PostPeepholeOptCall(var p: tai): Boolean;
@@ -1852,6 +1853,164 @@ Implementation
     end;
 
 
+  {
+    optimize
+      ldr   reg1,[ref]
+      ...                       (only conditional jumps, no call, no label, no
+                                 write to memory that might be the same, no
+                                 change of reg1 and the registers used by ref)
+      ldr   reg2,[ref]
+
+    into
+
+      ldr   reg1,[ref]
+      ...
+      mov   reg2,reg1           (or nothing if reg1 and reg2 are the same)
+
+    This also follows a conditional jump to a label that can not be reached in
+    another way: "while (j>=lo) and (a[j]>t) do begin a[j+1]:=a[j]; ..."
+  }
+  function TCpuAsmOptimizer.PostPeepholeOptLDR(var p: tai): boolean;
+    const
+      MaxScan = 24;
+    var
+      LoadRef: treference;
+      SrcReg: TRegister;
+      LoadSize: longint;
+
+    { the label the conditional jump goes to if nothing else reaches it }
+    function OnlyTarget(jump: tai; out lab: tai): boolean;
+      var
+        sym: tasmlabel;
+        prev: tai;
+        op: longint;
+      begin
+        Result:=false;
+        lab:=nil;
+        op:=taicpu(jump).ops-1;
+        if (op<0) or (taicpu(jump).oper[op]^.typ<>top_ref) or
+          not assigned(taicpu(jump).oper[op]^.ref^.symbol) or
+          not(taicpu(jump).oper[op]^.ref^.symbol is TAsmLabel) then
+          exit;
+        sym:=TAsmLabel(taicpu(jump).oper[op]^.ref^.symbol);
+        if sym.getrefs<>1 then
+          exit;
+        lab:=getlabelwithsym(sym);
+        if not assigned(lab) or
+          not GetLastInstruction(lab,prev) or
+          (prev.typ<>ait_instruction) or
+          (taicpu(prev).condition<>C_None) or
+          not(taicpu(prev).opcode in [A_B,A_RET]) then
+          exit;
+        Result:=true;
+      end;
+
+
+    { looks for other loads after start }
+    function Scan(start: tai; count: longint; follow: boolean): boolean;
+      var
+        hp, hp2, lab: tai;
+        i: longint;
+        HasRef: boolean;
+        AccessSize: longint;
+      begin
+        Result:=false;
+        hp:=start;
+        while (count>0) and GetNextInstruction(hp,hp2) and
+          (hp2.typ=ait_instruction) do
+          begin
+            hp:=hp2;
+            dec(count);
+            if ((taicpu(hp).opcode=A_B) and (taicpu(hp).condition<>C_None)) or
+              (taicpu(hp).opcode in [A_CBZ,A_CBNZ,A_TBZ,A_TBNZ]) then
+              begin
+                if follow and OnlyTarget(hp,lab) and
+                  Scan(lab,count,false) then
+                  begin
+                    AllocRegBetween(SrcReg,p,hp,UsedRegs);
+                    Result:=true;
+                  end;
+                continue;
+              end;
+            if (taicpu(hp).condition<>C_None) or
+              is_calljmp(taicpu(hp).opcode) or
+              (taicpu(hp).opcode in [A_SVC,A_HVC,A_SMC,A_BRK,A_HLT,
+                A_DMB,A_DSB,A_ISB,A_MSR,A_DC,A_TLBI,A_HINT,A_WFE,A_WFI,
+                A_SEV,A_CLREX,A_YIELD]) then
+              exit;
+
+            HasRef:=false;
+            if not(taicpu(hp).opcode in [A_ADR,A_ADRP,A_ADD]) then
+              for i:=0 to taicpu(hp).ops-1 do
+                if taicpu(hp).oper[i]^.typ=top_ref then
+                  HasRef:=true;
+
+            if HasRef then
+              case taicpu(hp).opcode of
+                A_LDR,A_LDUR:
+                  if (taicpu(hp).ops=2) and
+                    (taicpu(hp).oppostfix=taicpu(p).oppostfix) and
+                    (getregtype(taicpu(hp).oper[0]^.reg)=R_INTREGISTER) and
+                    (getsubreg(taicpu(hp).oper[0]^.reg)=getsubreg(SrcReg)) and
+                    RefsEqual(taicpu(hp).oper[1]^.ref^,LoadRef) then
+                    begin
+                      DebugMsg(SPeepholeOptimization+'Value is already loaded (LdrLdr2LdrMov)',hp);
+                      AllocRegBetween(SrcReg,start,hp,UsedRegs);
+                      Result:=true;
+                      if taicpu(hp).oper[0]^.reg=SrcReg then
+                        begin
+                          hp2:=hp;
+                          { there is always an instruction or a label before it }
+                          GetLastInstruction(hp,hp);
+                          RemoveInstruction(hp2);
+                          continue;
+                        end;
+                      taicpu(hp).opcode:=A_MOV;
+                      taicpu(hp).oppostfix:=PF_None;
+                      taicpu(hp).loadreg(1,SrcReg);
+                    end;
+                A_LDP:
+                  ;
+                A_STR,A_STUR,A_STP:
+                  begin
+                    AccessSize:=MemAccessSize(taicpu(hp));
+                    if (AccessSize=0) or
+                      RefsMightOverlap(taicpu(hp).oper[taicpu(hp).ops-1]^.ref^,LoadRef,AccessSize,LoadSize) then
+                      exit;
+                  end;
+                else
+                  exit;
+              end;
+
+            if RegModifiedByInstruction(SrcReg,hp) or
+              ((LoadRef.base<>NR_NO) and RegModifiedByInstruction(LoadRef.base,hp)) or
+              ((LoadRef.index<>NR_NO) and RegModifiedByInstruction(LoadRef.index,hp)) then
+              exit;
+          end;
+      end;
+
+    begin
+      Result:=false;
+      if (taicpu(p).condition<>C_None) or
+        (taicpu(p).ops<>2) or
+        (taicpu(p).oper[1]^.typ<>top_ref) then
+        exit;
+      SrcReg:=taicpu(p).oper[0]^.reg;
+      LoadRef:=taicpu(p).oper[1]^.ref^;
+      LoadSize:=MemAccessSize(taicpu(p));
+      if (getregtype(SrcReg)<>R_INTREGISTER) or
+        (getsupreg(SrcReg)=RS_XZR) or
+        (LoadRef.addressmode<>AM_OFFSET) or
+        (LoadRef.refaddr<>addr_no) or
+        (LoadRef.volatility<>[]) or
+        (LoadSize=0) or
+        ((LoadRef.base<>NR_NO) and (getsupreg(LoadRef.base)=getsupreg(SrcReg))) or
+        ((LoadRef.index<>NR_NO) and (getsupreg(LoadRef.index)=getsupreg(SrcReg))) then
+        exit;
+      Scan(p,MaxScan,true);
+    end;
+
+
   function TCpuAsmOptimizer.PostPeepholeOptAND(var p: tai): Boolean;
     var
       hp1, hp2: tai;
@@ -2462,6 +2621,9 @@ Implementation
       if p.typ=ait_instruction then
         begin
           case taicpu(p).opcode of
+            A_LDR,
+            A_LDUR:
+              Result:=PostPeepholeOptLDR(p);
             A_CMP:
               Result:=PostPeepholeOptCMP(p);
             A_AND:

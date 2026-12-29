@@ -188,6 +188,10 @@ interface
     { excludes the flags passed in nf from the node tree passed }
     procedure node_reset_flags(p : tnode;nf : TNodeFlags; tnf : TTransientNodeFlags);
 
+    { replaces an index that is a 32 bit value converted to 64 bit by the value
+      itself, for processors that extend an index as part of the memory access }
+    procedure strip_index_extension(var index : tnode);
+
     { include or exclude cs from p.localswitches }
     procedure node_change_local_switch(p : tnode;cs : tlocalswitch;enable : boolean);
 
@@ -1680,6 +1684,25 @@ implementation
         result:=fen_false;
         n.flags:=n.flags-TFlagSet(arg^).nf;
         n.transientflags:=n.transientflags-TFlagSet(arg^).tnf;
+      end;
+
+
+    procedure strip_index_extension(var index : tnode);
+      var
+        hp : tnode;
+      begin
+        while (index.nodetype=typeconvn) and
+              is_integer(index.resultdef) and
+              (index.resultdef.size=8) and
+              is_integer(ttypeconvnode(index).left.resultdef) and
+              (ttypeconvnode(index).left.resultdef.size in [4,8]) and
+              not(cs_check_range in index.localswitches) do
+          begin
+            hp:=ttypeconvnode(index).left;
+            ttypeconvnode(index).left:=nil;
+            index.free;
+            index:=hp;
+          end;
       end;
 
 

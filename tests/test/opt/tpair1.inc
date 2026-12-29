@@ -7,6 +7,7 @@ procedure DO_BODIES(n : longint;var r : tresults);
     i,j,s : longint;
     dx,dy,dz,d2,mag,mi,mj : double;
   begin
+    dx:=0;
     for i:=0 to 3 do
       with b[i] do
         begin
