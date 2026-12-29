@@ -2630,7 +2630,9 @@ implementation
         if not (nf_internal in flags) then
           begin
             include(current_procinfo.flags,pi_has_label);
-            if labsym.realname<>'$opttail' then
+            { copies of labels don't always have a symbol }
+            if not assigned(labsym) or
+               (labsym.realname<>'$opttail') then
               current_procinfo.only_tail_label:=false;
           end;
 
