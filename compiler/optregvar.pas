@@ -48,8 +48,8 @@ unit optregvar;
     { restore gets the information for RestoreVariables, or stays nil }
     procedure KeepVariablesInRegisters(var n: tnode; var restore: TFPList);
     procedure RestoreVariables(var restore: TFPList);
-    { is n a variable whose address was needed according to the parser? }
-    function HadAddressTaken(n: tnode; restore: TFPList): boolean;
+    { is n a variable that can only be in a register because of this unit? }
+    function IsChangedVariable(n: tnode; restore: TFPList): boolean;
 
   implementation
 
@@ -83,6 +83,8 @@ unit optregvar;
         vars: TFPList;
         possible: boolean;
         folded: boolean;
+        { second pass: remove wrong marks from the variables that are changed }
+        clearmarks: boolean;
         constructor init;
         destructor done;
         function find(n: tnode): pvarinfo;
@@ -195,6 +197,7 @@ unit optregvar;
         vars:=TFPList.create;
         possible:=true;
         folded:=false;
+        clearmarks:=false;
       end;
 
 
@@ -294,16 +297,20 @@ unit optregvar;
         info:=find(n);
         if assigned(info) then
           begin
+            if clearmarks then
+              begin
+                { the argument of an inlined var parameter may still be marked as
+                  written where its value is read, which would confuse the dfa }
+                if convert and (info^.total=info^.harmless) then
+                  n.flags:=n.flags-[nf_write,nf_modify];
+                exit;
+              end;
             { accessed with another type? }
             if assigned(info^.temp) and
                ((ttemprefnode(n).tempinfo^.typedef.size<>n.resultdef.size) or
                 (registerkind(n.resultdef)<>info^.newregable)) then
               exit;
             inc(info^.harmless);
-            { the argument of an inlined var parameter may still be marked as
-              written where its value is read, which would confuse the dfa }
-            if convert then
-              n.flags:=n.flags-[nf_write,nf_modify];
           end;
       end;
 
@@ -320,13 +327,13 @@ unit optregvar;
                 { this can be any variable }
                 possible:=false;
               info:=find(n);
-              if assigned(info) then
+              if assigned(info) and not clearmarks then
                 inc(info^.total);
             end;
           temprefn:
             begin
               info:=find(n);
-              if assigned(info) then
+              if assigned(info) and not clearmarks then
                 inc(info^.total);
             end;
           asmn:
@@ -495,6 +502,8 @@ unit optregvar;
           end;
         if finder.possible then
           begin
+            finder.clearmarks:=true;
+            foreachnodestatic(pm_postprocess,n,@countaccess,@finder);
             changed:=false;
             for i:=0 to finder.vars.count-1 do
               begin
@@ -551,7 +560,7 @@ unit optregvar;
       end;
 
 
-    function HadAddressTaken(n: tnode; restore: TFPList): boolean;
+    function IsChangedVariable(n: tnode; restore: TFPList): boolean;
       var
         i: longint;
       begin
@@ -559,7 +568,9 @@ unit optregvar;
         if assigned(restore) and
            (n.nodetype=loadn) then
           for i:=0 to restore.count-1 do
-            if pvarinfo(restore[i])^.sym=tloadnode(n).symtableentry then
+            if (pvarinfo(restore[i])^.sym=tloadnode(n).symtableentry) and
+               pvarinfo(restore[i])^.oldaddrtaken and
+               not pvarinfo(restore[i])^.sym.addr_taken then
               exit;
         result:=false;
       end;

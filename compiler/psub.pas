@@ -1223,7 +1223,7 @@ implementation
                   { the address of the variable was needed before inlining. It may be both
                     written and read inside one expression then, and the life information
                     doesn't know the order }
-                  if HadAddressTaken(tnode(dfabuilder.nodemap[i]),restorevars) then
+                  if IsChangedVariable(tnode(dfabuilder.nodemap[i]),restorevars) then
                     continue;
 {$endif llvm}
                   { do not warn for certain parameters: }
