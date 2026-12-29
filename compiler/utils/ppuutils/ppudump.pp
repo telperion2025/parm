@@ -2561,7 +2561,8 @@ const
          'cs_opt_consts',
          'cs_opt_forloop',
          'cs_opt_relaxfp',
-         'cs_opt_vectorize'
+         'cs_opt_vectorize',
+         'cs_opt_scalarreplace'
        );
     var
          globalswitch  : tglobalswitch;
