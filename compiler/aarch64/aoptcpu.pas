@@ -615,8 +615,9 @@ Implementation
            MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[taicpu(hp1).ops-2]^) xor
            MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[taicpu(hp1).ops-1]^)
          ) and
-         { for SUB, the last operand must match, there is no RSB on AArch64 }
-         ((taicpu(hp1).opcode<>A_SUB) or
+         { for SUB, the last operand must match, there is no RSB on AArch64; BIC and
+           ORN invert the last operand, so the operands cannot be swapped either }
+         (not(taicpu(hp1).opcode in [A_SUB,A_BIC,A_ORN]) or
           MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[taicpu(hp1).ops-1]^)) then
         begin
           { for the two operand instructions, start also at the second operand as they are not always commutative
@@ -1368,18 +1369,31 @@ Implementation
             while LDP/STP takes 3.
           }
 
-          if (getsubreg(ThisRegister) = R_SUBQ) then
-            begin
-              ValidOffset := 8;
-              MinOffset := -512;
-              MaxOffset := 504;
-            end
-          else
-            begin
-              ValidOffset := 4;
-              MinOffset := -256;
-              MaxOffset := 252;
-            end;
+          case MemAccessSize(taicpu(p)) of
+            4:
+              begin
+                ValidOffset := 4;
+                MinOffset := -256;
+                MaxOffset := 252;
+              end;
+            8:
+              begin
+                ValidOffset := 8;
+                MinOffset := -512;
+                MaxOffset := 504;
+              end;
+            16:
+              begin
+                ValidOffset := 16;
+                MinOffset := -1024;
+                MaxOffset := 1008;
+              end;
+            else
+              Exit;
+          end;
+          { the offset is encoded as a multiple of the size }
+          if (taicpu(p).oper[1]^.ref^.offset mod ValidOffset) <> 0 then
+            Exit;
 
           hp1_last := p;
 

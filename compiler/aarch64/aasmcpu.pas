@@ -1100,7 +1100,11 @@ implementation
                  result:=operand_read;
              end;
            A_MOVK,
-           A_BFI,A_BFXIL:
+           A_BFI,A_BFXIL,
+           { vector instructions that change only a part of the first register or use its old value }
+           A_BSL,A_BIT,A_BIF,
+           A_MLA,A_MLS,A_FMLA,A_FMLS,
+           A_XTN2,A_FCVTN2:
              begin
                if opnr=0 then
                  result:=operand_readwrite
@@ -1117,6 +1121,8 @@ implementation
            A_ASRV,
            A_BIC,
            A_CLZ,
+           A_ABS,A_ADDP,A_ADDV,
+           A_CMEQ,A_CMGE,A_CMGT,A_CMHI,A_CMHS,
            A_CSEL,
            A_CSET,
            A_CSETM,
@@ -1126,6 +1132,9 @@ implementation
            A_EOR,
            A_FADD,
            A_FCSEL,
+           A_DUP,
+           A_FADDP,A_FCMEQ,A_FCMGE,A_FCMGT,A_FCVTL,A_FCVTL2,A_FCVTN,
+           A_FMAXNM,A_FMAXNMP,A_FMINNM,A_FMINNMP,
            A_FCVT,
            A_FDIV,
            A_FMADD,
@@ -1163,6 +1172,7 @@ implementation
            A_SCVTF,
            A_FCVTZS,
            A_SDIV,
+           A_SHL,A_SMAX,A_SMAXV,A_SMIN,A_SMINV,A_SMULL2,A_SSHLL,A_SSHLL2,
            A_SMULL,
            A_SMULH,
            A_STLXP,
@@ -1177,6 +1187,8 @@ implementation
            A_UBFX,
            A_UCVTF,
            A_UDIV,
+           A_UMAX,A_UMAXV,A_UMIN,A_UMINV,A_UMOV,A_UMULL2,A_USHLL,A_USHLL2,A_USHR,
+           A_XTN,
            A_UMULL,
            A_UMULH,
            A_UXTB,

@@ -396,7 +396,9 @@ interface
            cs_opt_fastmath, results do not change under that assumption. Only
            used by the LLVM code generator.
          }
-         cs_opt_relaxfp
+         cs_opt_relaxfp,
+         { let loops handle several items of an array at once, see optvect }
+         cs_opt_vectorize
        );
        toptimizerswitches = set of toptimizerswitch;
 
@@ -470,7 +472,7 @@ interface
          'ORDERFIELDS','FASTMATH','DEADVALUES','REMOVEEMPTYPROCS',
          'CONSTPROP',
          'DEADSTORE','FORCENOSTACKFRAME','USELOADMODIFYSTORE',
-         'UNUSEDPARA','CONSTS','FORLOOP','RELAXFP'
+         'UNUSEDPARA','CONSTS','FORLOOP','RELAXFP','VECTORIZE'
        );
        WPOptimizerSwitchStr : array [twpoptimizerswitch] of string[14] = (
          'DEVIRTCALLS','OPTVMTS','SYMBOLLIVENESS'
