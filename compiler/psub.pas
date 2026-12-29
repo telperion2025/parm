@@ -51,6 +51,8 @@ interface
         procedure maybe_add_constructor_wrapper(var tocode: tnode; withexceptblock: boolean);
         procedure add_entry_exit_code;
         procedure setup_tempgen;
+        { warnings about variables that are not initialized }
+        procedure give_life_warnings;
         procedure TransformNodeTree;
         procedure convert_captured_syms;
       protected
@@ -65,6 +67,7 @@ interface
         stackcheck_asmnode,
         init_asmnode    : tasmnode;
         temps_finalized : boolean;
+        lifewarnings_done : boolean;
         dfabuilder : TDFABuilder;
         { Last temp offset of the parent procedure at the time exceptfilter
           code generation begins. Temps below this boundary belong to the parent
@@ -166,7 +169,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,
+       optloop,optvect,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1195,14 +1198,50 @@ implementation
       end;
 
 
-    procedure tcgprocinfo.TransformNodeTree;
+    procedure tcgprocinfo.give_life_warnings;
       var
         i : integer;
         UserCode : TNode;
+      begin
+        lifewarnings_done:=true;
+        { when life info is available, we can give more sophisticated warning about uninitialized
+          variables ...
+          ... but not for the finalization section of a unit, we would need global dfa to handle
+          it properly }
+        if potype_unitfinalize<>procdef.proctypeoption then
+          { iterate through life info of the first node }
+          for i:=0 to dfabuilder.nodemap.count-1 do
+            begin
+              UserCode:=GetUserCode();
+              if i in UserCode.optinfo^.life then
+                begin
+                  { do not warn for certain parameters: }
+                  if not((tnode(dfabuilder.nodemap[i]).nodetype=loadn) and (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ=paravarsym) and
+                    { do not warn about parameters passed by var }
+                    (((tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varspez=vs_var) and
+                    { function result is passed by var but it must be initialized }
+                    not(vo_is_funcret in tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varoptions)) or
+                    { do not warn about initialized hidden parameters }
+                    ((tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varoptions*[vo_is_high_para,vo_is_parentfp,vo_is_result,vo_is_self])<>[]))) then
+                    CheckAndWarn(UserCode,tnode(dfabuilder.nodemap[i]));
+                end
+              else
+                begin
+                  if (tnode(dfabuilder.nodemap[i]).nodetype=loadn) and
+                    (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ in [staticvarsym,localvarsym]) then
+                    tabstractnormalvarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).noregvarinitneeded:=true
+                end;
+            end;
+      end;
+
+
+    procedure tcgprocinfo.TransformNodeTree;
+      var
         updated,
         RedoDFA : boolean;
       begin
        RedoDFA:=false;
+       lifewarnings_done:=false;
        { inlining is a heuristics, so we do this very early }
        do_optinline(code,updated);
 
@@ -1241,6 +1280,13 @@ implementation
                  actually change any nodes }
              end;
 
+           if (cs_opt_vectorize in current_settings.optimizerswitches) and
+             VectorizeLoops(code,@give_life_warnings) then
+             begin
+               dfabuilder.redodfainfo(code);
+               RedoDFA:=false;
+             end;
+
            if (cs_opt_loopstrength in current_settings.optimizerswitches)
              { our induction variable strength reduction doesn't like
                for loops with more than one entry }
@@ -1269,34 +1315,8 @@ implementation
                RedoDFA:=false;
              end;
 
-           { when life info is available, we can give more sophisticated warning about uninitialized
-             variables ...
-             ... but not for the finalization section of a unit, we would need global dfa to handle
-             it properly }
-           if potype_unitfinalize<>procdef.proctypeoption then
-             { iterate through life info of the first node }
-             for i:=0 to dfabuilder.nodemap.count-1 do
-               begin
-                 UserCode:=GetUserCode();
-                 if i in UserCode.optinfo^.life then
-                   begin
-                     { do not warn for certain parameters: }
-                     if not((tnode(dfabuilder.nodemap[i]).nodetype=loadn) and (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ=paravarsym) and
-                       { do not warn about parameters passed by var }
-                       (((tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varspez=vs_var) and
-                       { function result is passed by var but it must be initialized }
-                       not(vo_is_funcret in tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varoptions)) or
-                       { do not warn about initialized hidden parameters }
-                       ((tparavarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).varoptions*[vo_is_high_para,vo_is_parentfp,vo_is_result,vo_is_self])<>[]))) then
-                       CheckAndWarn(UserCode,tnode(dfabuilder.nodemap[i]));
-                   end
-                 else
-                   begin
-                     if (tnode(dfabuilder.nodemap[i]).nodetype=loadn) and
-                       (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ in [staticvarsym,localvarsym]) then
-                       tabstractnormalvarsym(tloadnode(dfabuilder.nodemap[i]).symtableentry).noregvarinitneeded:=true
-                   end;
-               end;
+           if not lifewarnings_done then
+             give_life_warnings;
 
            if cs_opt_dead_store_eliminate in current_settings.optimizerswitches then
              begin
@@ -1307,6 +1327,8 @@ implementation
          end
        else
          begin
+           if cs_opt_vectorize in current_settings.optimizerswitches then
+             VectorizeLoops(code,nil);
            ConvertForLoops(code);
            if cs_opt_forloop in current_settings.optimizerswitches then
              optimize_record_writes(code);
