@@ -2229,6 +2229,8 @@ Implementation
       Result:=false;
       if not(cs_opt_level2 in current_settings.optimizerswitches) or
         (cs_opt_size in current_settings.optimizerswitches) or
+        { a routine that has ended with a jump is missing in stack traces }
+        (cs_use_lineinfo in current_settings.globalswitches) or
         (target_info.system=system_aarch64_win64) or
         not assigned(current_procinfo) or
         (current_procinfo.final_localsize<>0) or
