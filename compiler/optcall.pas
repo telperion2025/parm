@@ -499,6 +499,14 @@ unit optcall;
       end;
 
 
+    { the messages were already written for the inlined function }
+    function nomessages(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        n.verbosity:=n.verbosity and not(V_Warning or V_Note or V_Hint);
+        result:=fen_false;
+      end;
+
+
     function inlineexpression(var n: tnode; arg: pointer): foreachnoderesult;
       var
         info: tinlineblock;
@@ -556,6 +564,7 @@ unit optcall;
         n.free;
         n:=hp;
         node_reset_flags(n,[],[tnf_pass1_done]);
+        foreachnodestatic(n,@nomessages,nil);
         do_firstpass(n);
         pboolean(arg)^:=true;
       end;

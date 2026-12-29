@@ -2100,7 +2100,7 @@ const
               begin
                 { not while parsing: a constant may get another type than the
                   expression, e.g. in not(a xor a) if a is a byte }
-                if forinline and
+                if (forinline or not(nodetype in [xorn,subn])) and
                    (cs_opt_level3 in current_settings.optimizerswitches) and
                    left.isequal(right) and not might_have_sideeffects(left) then
                   begin
