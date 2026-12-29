@@ -491,7 +491,16 @@ unit optpair;
         stmts[stmtcount].slot:=slot;
         stmts[stmtcount].def:=-1;
         if n.nodetype in [tempcreaten,tempdeleten] then
-          stmts[stmtcount].barrier:=true
+          begin
+            stmts[stmtcount].barrier:=true;
+            if (n.nodetype=tempcreaten) and
+               (assigned(ttempcreatenode(n).tempinfo^.tempinitcode) or
+                is_managed_type(ttempcreatenode(n).tempinfo^.typedef)) then
+              begin
+                failed:=true;
+                exit;
+              end;
+          end
         else
           begin
             if (n.nodetype<>assignn) or
