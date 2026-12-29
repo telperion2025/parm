@@ -102,7 +102,74 @@ def s():
 %(p)sJslow:
 '''%{'p':pre}+s
     edit(FH,f)
-F=dict(k=k,h=h,t=t,m=m,x=x,i=i,s=s)
+def f():
+    # one stack pointer change per prologue/epilogue, same frame layout
+    global S
+    ws=r'[ \t]+'
+    out=[];pos=0;cnt=0
+    for m in re.finditer(r'(?m)^\tstp\s+x29,x30,\[sp, #-16\]!\n\tmov\s+x29,sp\n((?:\tst[pr]\s+\S+,\[sp, #-16\]!\n)*)((?:\tsub\s+sp,sp,#\d+\n)?)',S):
+        if m.start()<pos: continue
+        end=S.find('\n_P$' if pre=='L' else '\nP$',m.end()); end=len(S) if end<0 else end
+        saves=[x.split() for x in m[1].strip().split('\n')] if m[1] else []
+        loc=int(re.search(r'#(\d+)',m[2])[1]) if m[2] else 0
+        T=16+16*len(saves)+loc
+        body=S[m.end():end]
+        if T==16 or T-16>504: continue
+        # epilogues
+        def ep(e):
+            if e[1]:
+                if not e[1].strip().startswith('mov') and int(re.search(r'#(\d+)',e[1])[1])!=loc: raise ValueError
+            r='' ; off=loc
+            n=[x.split() for x in e[2].strip().split('\n')] if e[2] else []
+            if e[1].strip().startswith('mov') and n: raise ValueError
+            for o in n:
+                r+='\t%s %s,[sp, #%d]\n'%(o[0],re.match(r'(.*),\[',o[1])[1],off); off+=16
+            if not e[1].strip().startswith('mov') and off!=T-16: raise ValueError
+            if len(n)!=len(saves): 
+                if saves: raise ValueError
+            return r+'\tldp x29,x30,[sp, #%d]\n\tadd sp,sp,#%d\n'%(T-16,T)
+        try:
+            b2=re.sub(r'((?:\t(?:add\s+sp,sp,#\d+|mov\s+sp,x29)\n)?)((?:\tld[pr]\s+\S+,\[sp\], #16\n)*?)\tldp\s+x29,x30,\[sp\], #16\n',ep,body)
+        except ValueError: continue
+        h='\tsub sp,sp,#%d\n\tstp x29,x30,[sp, #%d]\n\tadd x29,sp,#%d\n'%(T,T-16,T-16)
+        off=T-32
+        for o in saves:
+            h+='\t%s %s,[sp, #%d]\n'%(o[0],re.match(r'(.*),\[',o[1])[1],off); off-=16
+        out.append(S[pos:m.start()]+h+b2); pos=end; cnt+=1
+    S=''.join(out)+S[pos:]
+    print(cnt,'procedures changed')
+def l():
+    # tight search loop, but with the normal stack frame
+    def g(s):
+        x=re.search(r'\t(mov\s+x19,x0)\n',s)
+        e=re.search(r'(\S+):\n\tmov\s+x0,x21\n',s)[1]
+        c="""	ldrb	w9,[x0, #44]
+	cbz	w9,%(p)sJslw
+	cbz	x1,%(p)sJslw
+	ldur	x9,[x1, #-8]
+	ldr	w10,[x3]
+	mov	w11,w10
+%(p)sJll:
+	and	x21,x9,x11
+	add	x13,x21,x21,lsl #1
+	add	x13,x1,x13,lsl #2
+	ldr	w14,[x13]
+	tbz	w14,#31,%(p)sJle
+	add	w11,w11,#1
+	cmp	w14,w10
+	b.ne	%(p)sJll
+	ldr	w14,[x13, #4]
+	cmp	w14,w2
+	b.ne	%(p)sJll
+	b	%(e)s
+%(p)sJle:
+	mvn	x21,x21
+	b	%(e)s
+%(p)sJslw:
+"""%{'p':pre,'e':e}
+        return s[:x.start()]+c+s[x.start():]
+    edit(FH,g)
+F=dict(f=f,l=l,k=k,h=h,t=t,m=m,x=x,i=i,s=s)
 for c in sys.argv[3]:
     if c!='-': F[c]()
 if pre=='L': S=S  # darwin
