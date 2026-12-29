@@ -2314,6 +2314,9 @@ unit optvect;
         begin
           result:=ctempcreatenode.create(def,def.size,tt_persistent,true);
           addstatement(s,result);
+          { a type conversion of an operation could give a hint about overflows, one of a type conversion doesn't }
+          if assigned(value) and assigned(value.resultdef) and (value.nodetype in [addn,subn,muln]) then
+            value:=ctypeconvnode.create_internal(value,value.resultdef);
           if assigned(value) then
             addstatement(s,cassignmentnode.create_internal(ctemprefnode.create(result),
               ctypeconvnode.create_internal(value,def)));
