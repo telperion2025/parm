@@ -72,6 +72,7 @@ Interface
         function RemoveMovBySwappingRegs(var p: tai): Boolean;
 
         function PostPeepholeOptAND(var p: tai): Boolean;
+        function FlagsUsedAfterJump(jump: tai): boolean;
         function MergeCompareAndJump(jump: tai): boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
         function PostPeepholeOptTST(var p: tai): Boolean;
@@ -675,13 +676,11 @@ Implementation
 
                 { Make sure the register used in the shifting is tracked all
                   the way through, otherwise it may become deallocated while
-                  it's still live and cause incorrect optimisations later }
-                if (taicpu(hp1).oper[0]^.reg <> taicpu(p).oper[1]^.reg) then
-                  begin
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                    ALlocRegBetween(taicpu(p).oper[1]^.reg, p, hp1, TmpUsedRegs);
-                  end;
+                  it's still live and cause incorrect optimisations later,
+                  even if hp1 changes it }
+                TransferUsedRegs(TmpUsedRegs);
+                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                AllocRegBetween(taicpu(p).oper[1]^.reg, p, hp1, TmpUsedRegs);
 
                 taicpu(hp2).fileinfo:=taicpu(hp1).fileinfo;
                 asml.insertbefore(hp2, hp1);
@@ -1827,6 +1826,32 @@ Implementation
     end;
 
 
+  { Are the flags still needed after the conditional jump? This happens if the
+    same comparison after the jump has been removed. The register allocation
+    doesn't contain the information, because flags are only released there }
+  function TCpuAsmOptimizer.FlagsUsedAfterJump(jump: tai): boolean;
+    var
+      i: longint;
+    begin
+      Result:=false;
+      { the flags are never used after a label }
+      while GetNextInstruction(jump,jump) and
+        (jump.typ=ait_instruction) do
+        begin
+          if (taicpu(jump).condition<>C_None) or
+             (taicpu(jump).opcode in [A_ADC,A_SBC,A_NGC,A_MRS]) then
+            exit(true);
+          for i:=0 to taicpu(jump).ops-1 do
+            if taicpu(jump).oper[i]^.typ=top_conditioncode then
+              exit(true);
+          if is_calljmp(taicpu(jump).opcode) or
+             (taicpu(jump).oppostfix=PF_S) or
+             (taicpu(jump).opcode in [A_CMP,A_CMN,A_TST,A_FCMP,A_FCMPE]) then
+            exit;
+        end;
+    end;
+
+
   function TCpuAsmOptimizer.PostPeepholeOptAND(var p: tai): Boolean;
     var
       hp1, hp2: tai;
@@ -1854,7 +1879,8 @@ Implementation
         RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) and
         GetNextInstruction(hp1,hp2) and
         MatchInstruction(hp2,A_B,[PF_None]) and
-        (taicpu(hp2).condition in [C_EQ,C_NE]) then
+        (taicpu(hp2).condition in [C_EQ,C_NE]) and
+        not FlagsUsedAfterJump(hp2) then
         begin
            bitval:=BsfQWord(qword(taicpu(p).oper[2]^.val));
            case taicpu(hp2).condition of
@@ -1943,10 +1969,7 @@ Implementation
         end;
 
       { does anything else use the result of the second comparison? }
-      TransferUsedRegs(TmpUsedRegs);
-      UpdateUsedRegs(TmpUsedRegs,tai(jump.next));
-      UpdateUsedRegs(TmpUsedRegs,tai(cmp2.next));
-      if RegUsedAfterInstruction(NR_DEFAULTFLAGS,jump2,TmpUsedRegs) then
+      if FlagsUsedAfterJump(jump2) then
         exit;
 
       if taicpu(cmp2).opcode=A_CMP then
@@ -2000,7 +2023,8 @@ Implementation
         (taicpu(p).oper[1]^.val=0) and
         GetNextInstruction(p,hp1) and
         MatchInstruction(hp1,A_B,[PF_None]) and
-        (taicpu(hp1).condition in [C_EQ,C_NE]) then
+        (taicpu(hp1).condition in [C_EQ,C_NE]) and
+        not FlagsUsedAfterJump(hp1) then
         begin
           case taicpu(hp1).condition of
             C_NE:
@@ -2044,7 +2068,8 @@ Implementation
 
             tb(n)z reg0,<index of said power of 2>,label
           }
-          if MatchInstruction(hp1,A_B,[C_EQ,C_NE],[PF_None]) then
+          if MatchInstruction(hp1,A_B,[C_EQ,C_NE],[PF_None]) and
+            not FlagsUsedAfterJump(hp1) then
             begin
                bitval:=BsfQWord(qword(taicpu(p).oper[1]^.val));
                case taicpu(hp1).condition of
@@ -2078,9 +2103,7 @@ Implementation
             (taicpu(hp1).oper[1]^.typ=top_conditioncode) and
             (taicpu(hp1).oper[1]^.cc=C_NE) then
             begin
-              TransferUsedRegs(TmpUsedRegs);
-              UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-              if not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs) then
+              if not FlagsUsedAfterJump(hp1) then
                 begin
                   taicpu(p).opcode:=A_AND;
                   taicpu(p).allocate_oper(2);

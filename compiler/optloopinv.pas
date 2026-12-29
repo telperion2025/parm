@@ -125,8 +125,9 @@ unit optloopinv;
 
 
     { can the operand of the operation op only be in a register, and does it take
-      more than one instruction to load it? }
-    function is_expensive_const(op: tnodetype; n: tnode): boolean;
+      more than one instruction to load it? opsize is the size of the operation,
+      the type of the constant might still be a larger one }
+    function is_expensive_const(op: tnodetype; n: tnode; opsize: asizeint): boolean;
 {$ifdef aarch64}
       var
         v: qword;
@@ -139,7 +140,8 @@ unit optloopinv;
 {$ifdef aarch64}
         if (n.nodetype<>ordconstn) or
            not is_integer(n.resultdef) or
-           not(n.resultdef.size in [4,8]) then
+           not(n.resultdef.size in [4,8]) or
+           (n.resultdef.size<>opsize) then
           exit;
         v:=qword(tordconstnode(n).value.svalue);
         bits:=n.resultdef.size*8;
@@ -184,6 +186,21 @@ unit optloopinv;
         end;
         result:=true;
 {$endif aarch64}
+      end;
+
+
+    { size of an operation, or 0 if the operands have different sizes }
+    function operationsize(n: tbinarynode): asizeint;
+      var
+        other: tnode;
+      begin
+        if n.left.nodetype=ordconstn then
+          other:=n.right
+        else
+          other:=n.left;
+        result:=n.resultdef.size;
+        if other.resultdef.size<>result then
+          result:=0;
       end;
 
 
@@ -343,6 +360,7 @@ unit optloopinv;
     procedure tloopinfo.checknode(n: tnode);
       var
         i: longint;
+        opsize: asizeint;
       begin
         case n.nodetype of
           asmn,
@@ -400,18 +418,21 @@ unit optloopinv;
               begin
                 case tinlinenode(n).inlinenumber of
                   in_and_assign_x_y:
-                    if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left) then
+                    if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                       useconst(tcallparanode(tinlinenode(n).left).left);
                   else
-                    if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left) then
+                    if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                       useconst(tcallparanode(tinlinenode(n).left).left);
                 end;
               end;
           addn,subn,muln,andn,orn,xorn:
             begin
-              if is_expensive_const(n.nodetype,tbinarynode(n).left) then
+              opsize:=operationsize(tbinarynode(n));
+              if is_expensive_const(n.nodetype,tbinarynode(n).left,opsize) then
                 useconst(tbinarynode(n).left);
-              if is_expensive_const(n.nodetype,tbinarynode(n).right) then
+              if is_expensive_const(n.nodetype,tbinarynode(n).right,opsize) then
                 useconst(tbinarynode(n).right);
             end;
           else
@@ -493,6 +514,7 @@ unit optloopinv;
         i: longint;
         arrdef: tarraydef;
         nflags: tnodeflags;
+        opsize: asizeint;
       begin
         result:=fen_false;
         info:=ploopinfo(arg);
@@ -539,20 +561,23 @@ unit optloopinv;
           inlinen:
             case tinlinenode(n).inlinenumber of
               in_and_assign_x_y:
-                if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left) then
+                if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                   info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
               in_or_assign_x_y,
               in_xor_assign_x_y:
-                if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left) then
+                if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                   info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
               else
                 ;
             end;
           addn,subn,muln,andn,orn,xorn:
             begin
-              if is_expensive_const(n.nodetype,tbinarynode(n).left) then
+              opsize:=operationsize(tbinarynode(n));
+              if is_expensive_const(n.nodetype,tbinarynode(n).left,opsize) then
                 info^.replaceconst(tbinarynode(n).left);
-              if is_expensive_const(n.nodetype,tbinarynode(n).right) then
+              if is_expensive_const(n.nodetype,tbinarynode(n).right,opsize) then
                 info^.replaceconst(tbinarynode(n).right);
             end;
           else

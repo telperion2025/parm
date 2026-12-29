@@ -509,6 +509,14 @@ interface
                     InternalError(2022102130);
                 end;
 
+                { the type of a constant might be larger than the operation }
+                if (tcgsize2size[location.size]<=4) and
+                   (tcgsize2size[left.location.size]=8) then
+                  left.location.register:=cg.makeregsize(current_asmdata.CurrAsmList,left.location.register,OS_32);
+                if (tcgsize2size[location.size]<=4) and
+                   (tcgsize2size[tnotnode(right).left.location.size]=8) then
+                  tnotnode(right).left.location.register:=cg.makeregsize(current_asmdata.CurrAsmList,tnotnode(right).left.location.register,OS_32);
+
                 current_asmdata.CurrAsmList.Concat(taicpu.op_reg_reg_reg(logical_not_op,location.register,left.location.register,tnotnode(right).left.location.register));
 
                 { We have to make sure trailing bits are cut off for unsigned
