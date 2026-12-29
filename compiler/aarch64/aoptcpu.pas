@@ -1878,6 +1878,7 @@ Implementation
       LoadRef: treference;
       SrcReg: TRegister;
       LoadSize: longint;
+      prev: tai;
 
     { the label the conditional jump goes to if nothing else reaches it }
     function OnlyTarget(jump: tai; out lab: tai): boolean;
@@ -1999,6 +2000,22 @@ Implementation
       SrcReg:=taicpu(p).oper[0]^.reg;
       LoadRef:=taicpu(p).oper[1]^.ref^;
       LoadSize:=MemAccessSize(taicpu(p));
+      { mov x19,x0
+        ldr x0,[x0]
+        the address is still in x19 }
+      if (LoadRef.base<>NR_NO) and
+        (LoadRef.base<>NR_SP) and
+        (LoadRef.index=NR_NO) and
+        (getsupreg(LoadRef.base)=getsupreg(SrcReg)) and
+        (getregtype(SrcReg)=R_INTREGISTER) and
+        GetLastInstruction(p,prev) and
+        MatchInstruction(prev,A_MOV,[C_None],[PF_None]) and
+        (taicpu(prev).ops=2) and
+        (taicpu(prev).oper[0]^.typ=top_reg) and
+        (getregtype(taicpu(prev).oper[0]^.reg)=R_INTREGISTER) and
+        (getsupreg(taicpu(prev).oper[0]^.reg)<>getsupreg(SrcReg)) and
+        MatchOperand(taicpu(prev).oper[1]^,LoadRef.base) then
+        LoadRef.base:=taicpu(prev).oper[0]^.reg;
       if (getregtype(SrcReg)<>R_INTREGISTER) or
         (getsupreg(SrcReg)=RS_XZR) or
         (LoadRef.addressmode<>AM_OFFSET) or

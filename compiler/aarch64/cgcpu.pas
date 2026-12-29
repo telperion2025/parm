@@ -1998,6 +1998,7 @@ implementation
     procedure tcgaarch64.g_proc_entry(list: TAsmList; localsize: longint; nostackframe: boolean);
       var
         hitem: tlinkedlistitem;
+        spadjust, lowestpair: taicpu;
         seh_proc: tai_seh_directive;
         templist: TAsmList;
         genloadframeforexcept,
@@ -2008,6 +2009,7 @@ implementation
         saveoffset: longint;
       begin
         saveoffset:=-1;
+        spadjust:=nil;
         { on aarch64, we need to store the link register and the generate a frame pointer if the subroutine either
           - receives parameters on the stack
           - is not a leaf procedure
@@ -2031,7 +2033,8 @@ implementation
               include(current_procinfo.flags,pi_has_unwind_info);
             if single_stack_adjustment(localsize,framesize) then
               begin
-                list.concat(taicpu.op_reg_reg_const(A_SUB,NR_SP,NR_SP,framesize));
+                spadjust:=taicpu.op_reg_reg_const(A_SUB,NR_SP,NR_SP,framesize);
+                list.concat(spadjust);
                 current_asmdata.asmcfi.cfa_def_cfa_offset(list,framesize);
                 { save frame pointer and return address }
                 reference_reset_base(ref,NR_SP,framesize-16,ctempposinvalid,16,[]);
@@ -2100,6 +2103,27 @@ implementation
               itself }
             inc(totalstackframesize,
               save_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD,saveoffset));
+
+            { If there is nothing else in the stack frame, the instruction that
+              saves the lowest pair of registers can allocate it as well. Apple
+              processors execute this much faster than a separate sub/add, even
+              if the number of instructions is the same }
+            if assigned(spadjust) and
+               (localsize=0) then
+              begin
+                lowestpair:=taicpu(list.last);
+                if (tai(list.last).typ<>ait_instruction) or
+                   (lowestpair.opcode<>A_STP) or
+                   (lowestpair.oper[2]^.ref^.offset<>0) then
+                  internalerror(2026122901);
+                list.remove(lowestpair);
+                lowestpair.oper[2]^.ref^.addressmode:=AM_PREINDEXED;
+                lowestpair.oper[2]^.ref^.offset:=-framesize;
+                list.insertbefore(lowestpair,spadjust);
+                list.remove(spadjust);
+                spadjust.free;
+                spadjust:=nil;
+              end;
 
             { allocate stack space }
             if localsize<>0 then
@@ -2301,6 +2325,8 @@ implementation
         sr: tsuperregister;
         framesize,
         offset: longint;
+        previous: tlinkedlistitem;
+        lowestpair: taicpu;
       begin
         if not(nostackframe) and
           { we do not need an exit stack frame when we never return
@@ -2331,6 +2357,7 @@ implementation
             if single_stack_adjustment(current_procinfo.final_localsize,framesize) then
               begin
                 offset:=current_procinfo.final_localsize;
+                previous:=list.last;
                 load_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD,offset);
                 for sr:=RS_D8 to RS_D15 do
                   if sr in rg[R_MMREGISTER].used_in_proc then
@@ -2338,7 +2365,23 @@ implementation
                 load_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE,align(offset,16));
                 reference_reset_base(ref,NR_SP,framesize-16,ctempposinvalid,16,[]);
                 list.concat(taicpu.op_reg_reg_ref(A_LDP,NR_FP,NR_LR,ref));
-                list.concat(taicpu.op_reg_reg_const(A_ADD,NR_SP,NR_SP,framesize));
+                if current_procinfo.final_localsize=0 then
+                  begin
+                    { see g_proc_entry }
+                    if assigned(previous) then
+                      lowestpair:=taicpu(previous.next)
+                    else
+                      lowestpair:=taicpu(list.first);
+                    if not(lowestpair.opcode in [A_LDP,A_LDR]) or
+                       (lowestpair.oper[lowestpair.ops-1]^.ref^.offset<>0) then
+                      internalerror(2026122902);
+                    list.remove(lowestpair);
+                    lowestpair.oper[lowestpair.ops-1]^.ref^.addressmode:=AM_POSTINDEXED;
+                    lowestpair.oper[lowestpair.ops-1]^.ref^.offset:=framesize;
+                    list.concat(lowestpair);
+                  end
+                else
+                  list.concat(taicpu.op_reg_reg_const(A_ADD,NR_SP,NR_SP,framesize));
                 list.concat(taicpu.op_none(A_RET));
                 exit;
               end;

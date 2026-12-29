@@ -583,6 +583,8 @@ unit opttail;
               end;
 {$endif fix_opttail}
 
+        if not(pi_has_label in current_procinfo.flags) then
+          current_procinfo.only_tail_label:=true;
         labelsym:=clabelsym.create('$opttail');
         labelnode:=clabelnode.create(cnothingnode.create,labelsym);
         fillchar(acc,sizeof(acc),0);

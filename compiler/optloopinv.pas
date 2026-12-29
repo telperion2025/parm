@@ -811,7 +811,9 @@ unit optloopinv;
            not(cs_opt_regvar in current_settings.optimizerswitches) or
            { a loop might have more than one entry, or no variables are in registers }
            (current_procinfo.flags*[pi_has_assembler_block,pi_uses_exceptions,pi_has_interproclabel,
-              pi_is_assembler,pi_has_label]<>[]) then
+              pi_is_assembler]<>[]) or
+           ((pi_has_label in current_procinfo.flags) and
+            not current_procinfo.only_tail_label) then
           exit;
         searchloops(n,@result);
       end;

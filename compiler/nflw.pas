@@ -2628,7 +2628,11 @@ implementation
         expectloc:=LOC_VOID;
 
         if not (nf_internal in flags) then
-          include(current_procinfo.flags,pi_has_label);
+          begin
+            include(current_procinfo.flags,pi_has_label);
+            if labsym.realname<>'$opttail' then
+              current_procinfo.only_tail_label:=false;
+          end;
 
         if (m_non_local_goto in current_settings.modeswitches) and
             { the owner can be Nil for internal labels }
