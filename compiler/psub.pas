@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,
+       optloop,optscalar,optvect,optpair,optregvar,optloopinv,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1246,12 +1246,13 @@ implementation
       begin
        RedoDFA:=false;
        lifewarnings_done:=false;
+       { inlining is a heuristics, so we do this very early }
+       do_optinline(code,updated);
+
 {$ifndef llvm}
        if cs_opt_scalarreplace in current_settings.optimizerswitches then
          KeepVariablesInRegisters(code,restorevars);
 {$endif llvm}
-       { inlining is a heuristics, so we do this very early }
-       do_optinline(code,updated);
 
        { do this before adding the entry code else the tail recursion recognition won't work,
          if this causes troubles, it must be if'ed
@@ -1359,6 +1360,11 @@ implementation
          (procdef.proctypeoption in [potype_operator,potype_procedure,potype_function]) and
          (code.nodetype=blockn) and (tblocknode(code).statements=nil) then
          procdef.isempty:=true;
+
+{$ifndef llvm}
+       if cs_opt_scalarreplace in current_settings.optimizerswitches then
+         RedoDFA:=MoveOutOfLoops(code) or RedoDFA;
+{$endif llvm}
 
        if cs_opt_nodecse in current_settings.optimizerswitches then
          do_optcse(code,RedoDFA);

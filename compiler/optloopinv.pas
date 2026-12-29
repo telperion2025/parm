@@ -1,0 +1,555 @@
+{
+    Load values before a loop instead of in the loop
+
+    Copyright (c) 2026 by the PARM developers
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+
+ ****************************************************************************
+}
+{
+  The address of the elements of a dynamic array or a string is in a variable,
+  which has to be in memory, because the routines that allocate and free the
+  elements need its address. Without this unit it is loaded again each time an
+  element is accessed. If the variable isn't changed in a loop, it only has to
+  be loaded once:
+
+    while a[i]<>x do
+      inc(i);
+
+  is replaced by
+
+    t:=pointer(a);
+    while t[i]<>x do
+      inc(i);
+
+  The same is done with constants that cannot be part of an instruction.
+}
+unit optloopinv;
+
+{$i fpcdefs.inc}
+
+  interface
+
+    uses
+      node;
+
+    { returns true if something has been changed }
+    function MoveOutOfLoops(var n: tnode): boolean;
+
+  implementation
+
+    uses
+      globtype,globals,cutils,constexp,verbose,
+      cpubase,cgbase,compinnr,
+      symconst,symbase,symtype,symdef,symsym,
+      defutil,
+      paramgr,
+      nutils,nbas,nld,nmem,ncnv,ncal,ncon,ninl,nflw,
+      pass_1,
+      procinfo;
+
+    const
+      { so many values may be put into registers for one loop, provided that not
+        more than maxused registers are used in it afterwards }
+{$if defined(aarch64) or defined(riscv64) or defined(powerpc64)}
+      maxvalues = 10;
+      maxused = 18;
+{$elseif defined(x86_64)}
+      maxvalues = 4;
+      maxused = 9;
+{$else}
+      maxvalues = 0;
+      maxused = 0;
+{$endif}
+      { more different variables are not worth the time }
+      maxvars = 60;
+
+    type
+      tvalueinfo = record
+        { variable that contains an address, or nil }
+        sym: tabstractnormalvarsym;
+        { constant if sym is nil }
+        value: tconstexprint;
+        def: tdef;
+        { number of accesses, and how many of them can be replaced }
+        total,
+        usable: longint;
+        temp: ttempcreatenode;
+      end;
+
+      tloopinfo = object
+        values: array[0..maxvars-1] of tvalueinfo;
+        valuecount: longint;
+        { variables that are probably in a register }
+        regs: array[0..maxused] of pointer;
+        regcount: longint;
+        possible: boolean;
+        procedure init;
+        function findvar(n: tnode): longint;
+        function findconst(n: tnode): longint;
+        procedure useconst(n: tnode);
+        procedure useregister(p: pointer);
+        procedure checknode(n: tnode);
+        function select: boolean;
+        procedure replaceconst(var n: tnode);
+        function build(loop: tnode): tnode;
+      end;
+      ploopinfo = ^tloopinfo;
+
+
+    { does the variable contain the address of the elements? }
+    function has_element_address(def: tdef): boolean;
+      begin
+        result:=
+          is_dynamic_array(def) or
+          is_ansistring(def) or
+          is_wide_or_unicode_string(def);
+      end;
+
+
+    { can the operand of the operation op only be in a register, and does it take
+      more than one instruction to load it? }
+    function is_expensive_const(op: tnodetype; n: tnode): boolean;
+{$ifdef aarch64}
+      var
+        v: qword;
+        size: tcgsize;
+        i, bits, zeros, ones: longint;
+        dummy: longint;
+{$endif aarch64}
+      begin
+        result:=false;
+{$ifdef aarch64}
+        if (n.nodetype<>ordconstn) or
+           not is_integer(n.resultdef) or
+           not(n.resultdef.size in [4,8]) then
+          exit;
+        v:=qword(tordconstnode(n).value.svalue);
+        bits:=n.resultdef.size*8;
+        if bits=32 then
+          begin
+            v:=v and $ffffffff;
+            size:=OS_32;
+          end
+        else
+          size:=OS_64;
+        { number of 16 bit parts that have to be loaded separately }
+        zeros:=0;
+        ones:=0;
+        for i:=0 to bits div 16-1 do
+          case (v shr (i*16)) and $ffff of
+            0:
+              inc(zeros);
+            $ffff:
+              inc(ones);
+            else
+              ;
+          end;
+        if bits div 16-max(zeros,ones)<2 then
+          exit;
+        case op of
+          addn,subn:
+            { up to two additions }
+            if (tordconstnode(n).value<$1000000) and
+               (tordconstnode(n).value>-$1000000) then
+              exit;
+          andn,orn,xorn:
+            if is_shifter_const(aint(v),size) then
+              exit;
+          muln:
+            { shift and add }
+            if ispowerof2(int64(v),dummy) or
+               ispowerof2(int64(v-1),dummy) or
+               ispowerof2(int64(v+1),dummy) then
+              exit;
+          else
+            exit;
+        end;
+        result:=true;
+{$endif aarch64}
+      end;
+
+
+    { ************************** tloopinfo ************************** }
+
+    procedure tloopinfo.init;
+      begin
+        valuecount:=0;
+        regcount:=0;
+        possible:=true;
+      end;
+
+
+    function tloopinfo.findvar(n: tnode): longint;
+      var
+        sym: tabstractnormalvarsym;
+      begin
+        result:=-1;
+        if (n.nodetype<>loadn) or
+           not(tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) or
+           assigned(tloadnode(n).left) then
+          exit;
+        sym:=tabstractnormalvarsym(tloadnode(n).symtableentry);
+        for result:=0 to valuecount-1 do
+          if values[result].sym=sym then
+            exit;
+        result:=-1;
+        if not has_element_address(sym.vardef) or
+           (valuecount=maxvars) or
+           { somebody else may change it }
+           sym.addr_taken or
+           sym.different_scope or
+           ((sym.owner<>current_procinfo.procdef.localst) and
+            (sym.owner<>current_procinfo.procdef.parast)) or
+           (sym.varoptions*[vo_is_public,vo_is_external,vo_volatile,vo_is_thread_var,vo_is_funcret,
+              vo_is_typed_const,vo_has_local_copy]<>[]) or
+           { already in a register }
+           sym.is_regvar(false) then
+          exit;
+        if (sym.typ=paravarsym) and
+           (not(sym.varspez in [vs_value,vs_const]) or
+            paramanager.push_addr_param(sym.varspez,sym.vardef,current_procinfo.procdef.proccalloption)) then
+          exit;
+        result:=valuecount;
+        inc(valuecount);
+        fillchar(values[result],sizeof(values[result]),0);
+        values[result].sym:=sym;
+        values[result].def:=sym.vardef;
+      end;
+
+
+    function tloopinfo.findconst(n: tnode): longint;
+      begin
+        for result:=0 to valuecount-1 do
+          if not assigned(values[result].sym) and
+             (values[result].value=tordconstnode(n).value) and
+             (values[result].def=n.resultdef) then
+            exit;
+        result:=-1;
+        if valuecount=maxvars then
+          exit;
+        result:=valuecount;
+        inc(valuecount);
+        fillchar(values[result],sizeof(values[result]),0);
+        values[result].value:=tordconstnode(n).value;
+        values[result].def:=n.resultdef;
+      end;
+
+
+    procedure tloopinfo.useconst(n: tnode);
+      var
+        i: longint;
+      begin
+        i:=findconst(n);
+        if i>=0 then
+          begin
+            inc(values[i].total);
+            inc(values[i].usable);
+          end;
+      end;
+
+
+    procedure tloopinfo.useregister(p: pointer);
+      var
+        i: longint;
+      begin
+        for i:=0 to regcount-1 do
+          if regs[i]=p then
+            exit;
+        if regcount<=maxused then
+          begin
+            regs[regcount]:=p;
+            inc(regcount);
+          end;
+      end;
+
+
+    procedure tloopinfo.checknode(n: tnode);
+      var
+        i: longint;
+      begin
+        case n.nodetype of
+          asmn,
+          calln,
+          tryexceptn,
+          tryfinallyn,
+          raisen,
+          onn,
+          labeln,
+          goton:
+            possible:=false;
+          loadn:
+            begin
+              if tloadnode(n).symtableentry.typ=absolutevarsym then
+                { this can be any variable }
+                possible:=false
+              else if tloadnode(n).symtableentry.typ in [localvarsym,paravarsym] then
+                begin
+                  i:=findvar(n);
+                  if i>=0 then
+                    inc(values[i].total)
+                  else if tabstractvarsym(tloadnode(n).symtableentry).is_regvar(false) and
+                    (tabstractvarsym(tloadnode(n).symtableentry).vardef.typ<>floatdef) then
+                    useregister(tloadnode(n).symtableentry);
+                end;
+            end;
+          temprefn:
+            if (ti_may_be_in_reg in ttemprefnode(n).tempflags) and
+               (n.resultdef.typ<>floatdef) then
+              useregister(ttemprefnode(n).tempinfo);
+          vecn:
+            if not(cs_check_range in n.localswitches) and
+               has_element_address(tvecnode(n).left.resultdef) then
+              begin
+                i:=findvar(tvecnode(n).left);
+                if i>=0 then
+                  inc(values[i].usable);
+              end;
+          inlinen:
+            if (tinlinenode(n).inlinenumber=in_length_x) and
+               has_element_address(tinlinenode(n).left.resultdef) then
+              begin
+                { reading the length does not prevent anything }
+                i:=findvar(tinlinenode(n).left);
+                if i>=0 then
+                  dec(values[i].total);
+              end
+            else if (tinlinenode(n).inlinenumber in [in_and_assign_x_y,in_or_assign_x_y,in_xor_assign_x_y]) then
+              begin
+                case tinlinenode(n).inlinenumber of
+                  in_and_assign_x_y:
+                    if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left) then
+                      useconst(tcallparanode(tinlinenode(n).left).left);
+                  else
+                    if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left) then
+                      useconst(tcallparanode(tinlinenode(n).left).left);
+                end;
+              end;
+          addn,subn,muln,andn,orn,xorn:
+            begin
+              if is_expensive_const(n.nodetype,tbinarynode(n).left) then
+                useconst(tbinarynode(n).left);
+              if is_expensive_const(n.nodetype,tbinarynode(n).right) then
+                useconst(tbinarynode(n).right);
+            end;
+          else
+            ;
+        end;
+      end;
+
+
+    { selects the values that are put into registers }
+    function tloopinfo.select: boolean;
+      var
+        i, count: longint;
+
+      procedure createtemp(var v: tvalueinfo);
+        var
+          def: tdef;
+        begin
+          if (count>=maxvalues) or
+             (count+regcount>=maxused) then
+            exit;
+          inc(count);
+          if assigned(v.sym) then
+            def:=voidpointertype
+          else
+            def:=v.def;
+          v.temp:=ctempcreatenode.create(def,def.size,tt_persistent,true);
+        end;
+
+      begin
+        count:=0;
+        { addresses are more important than constants }
+        for i:=0 to valuecount-1 do
+          if assigned(values[i].sym) and
+             (values[i].usable>0) and
+             (values[i].usable=values[i].total) then
+            createtemp(values[i]);
+        for i:=0 to valuecount-1 do
+          if not assigned(values[i].sym) then
+            createtemp(values[i]);
+        result:=count>0;
+      end;
+
+
+    procedure tloopinfo.replaceconst(var n: tnode);
+      var
+        i: longint;
+        hp: tnode;
+      begin
+        for i:=0 to valuecount-1 do
+          if assigned(values[i].temp) and
+             not assigned(values[i].sym) and
+             (values[i].value=tordconstnode(n).value) and
+             (values[i].def=n.resultdef) then
+            begin
+              hp:=ctemprefnode.create(values[i].temp);
+              hp.fileinfo:=n.fileinfo;
+              n.free;
+              n:=hp;
+              do_firstpass(n);
+              exit;
+            end;
+      end;
+
+
+    function replacevalue(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        info: ploopinfo;
+        hp: tnode;
+        i: longint;
+      begin
+        result:=fen_false;
+        info:=ploopinfo(arg);
+        case n.nodetype of
+          vecn:
+            if not(cs_check_range in n.localswitches) and
+               has_element_address(tvecnode(n).left.resultdef) then
+              begin
+                i:=info^.findvar(tvecnode(n).left);
+                if (i>=0) and
+                   assigned(info^.values[i].temp) then
+                  begin
+                    hp:=ctypeconvnode.create_internal(
+                      ctemprefnode.create(info^.values[i].temp),tvecnode(n).left.resultdef);
+                    hp.fileinfo:=tvecnode(n).left.fileinfo;
+                    tvecnode(n).left.free;
+                    tvecnode(n).left:=hp;
+                    do_firstpass(tvecnode(n).left);
+                  end;
+              end;
+          inlinen:
+            case tinlinenode(n).inlinenumber of
+              in_and_assign_x_y:
+                if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left) then
+                  info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
+              in_or_assign_x_y,
+              in_xor_assign_x_y:
+                if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left) then
+                  info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
+              else
+                ;
+            end;
+          addn,subn,muln,andn,orn,xorn:
+            begin
+              if is_expensive_const(n.nodetype,tbinarynode(n).left) then
+                info^.replaceconst(tbinarynode(n).left);
+              if is_expensive_const(n.nodetype,tbinarynode(n).right) then
+                info^.replaceconst(tbinarynode(n).right);
+            end;
+          else
+            ;
+        end;
+      end;
+
+
+    { the loop with the assignments before it }
+    function tloopinfo.build(loop: tnode): tnode;
+      var
+        block: tblocknode;
+        statements: tstatementnode;
+        value: tnode;
+        i: longint;
+      begin
+        foreachnodestatic(pm_postprocess,loop,@replacevalue,@self);
+        block:=internalstatements(statements);
+        for i:=0 to valuecount-1 do
+          if assigned(values[i].temp) then
+            begin
+              addstatement(statements,values[i].temp);
+              if assigned(values[i].sym) then
+                value:=ctypeconvnode.create_internal(
+                  cloadnode.create(values[i].sym,values[i].sym.owner),voidpointertype)
+              else
+                value:=cordconstnode.create(values[i].value,values[i].def,false);
+              addstatement(statements,cassignmentnode.create_internal(
+                ctemprefnode.create(values[i].temp),value));
+            end;
+        addstatement(statements,loop);
+        for i:=0 to valuecount-1 do
+          if assigned(values[i].temp) then
+            addstatement(statements,ctempdeletenode.create(values[i].temp));
+        result:=block;
+      end;
+
+
+    { ************************* search loops ************************* }
+
+    function checkloopnode(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        ploopinfo(arg)^.checknode(n);
+        if ploopinfo(arg)^.possible then
+          result:=fen_false
+        else
+          result:=fen_norecurse_true;
+      end;
+
+
+    procedure searchloops(var n: tnode; changed: pboolean); forward;
+
+    function changeloop(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        info: ^tloopinfo;
+        storefilepos: tfileposinfo;
+        loop: tnode;
+      begin
+        result:=fen_false;
+        if n.nodetype<>whilerepeatn then
+          exit;
+        new(info);
+        info^.init;
+        foreachnodestatic(pm_postprocess,n,@checkloopnode,info);
+        if info^.possible and
+           info^.select then
+          begin
+            storefilepos:=current_filepos;
+            current_filepos:=n.fileinfo;
+            loop:=n;
+            n:=info^.build(loop);
+            { variables that are only changed outside the loops inside }
+            searchloops(twhilerepeatnode(loop).left,arg);
+            searchloops(twhilerepeatnode(loop).right,arg);
+            do_firstpass(n);
+            current_filepos:=storefilepos;
+            pboolean(arg)^:=true;
+            result:=fen_norecurse_true;
+          end;
+        dispose(info);
+      end;
+
+
+    { the outermost loops first }
+    procedure searchloops(var n: tnode; changed: pboolean);
+      begin
+        if assigned(n) then
+          foreachnodestatic(pm_postprocess,n,@changeloop,changed);
+      end;
+
+
+    function MoveOutOfLoops(var n: tnode): boolean;
+      begin
+        result:=false;
+        if (maxvalues=0) or
+           not(cs_opt_regvar in current_settings.optimizerswitches) or
+           { a loop might have more than one entry, or no variables are in registers }
+           (current_procinfo.flags*[pi_has_assembler_block,pi_uses_exceptions,pi_has_interproclabel,
+              pi_is_assembler,pi_has_label]<>[]) then
+          exit;
+        searchloops(n,@result);
+      end;
+
+end.
