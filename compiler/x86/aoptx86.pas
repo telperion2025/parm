@@ -4973,7 +4973,10 @@ unit aoptx86;
                         if (taicpu(p).oper[1]^.typ = top_reg) then
                           begin
                             TransferUsedRegs(TmpUsedRegs);
-                            if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, p, TmpUsedRegs) then
+                            UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                            { RegUsedAfterInstruction can't be used, because p
+                              itself writes reg2 }
+                            if not TmpUsedRegs[getregtype(taicpu(p).oper[1]^.reg)].IsUsed(taicpu(p).oper[1]^.reg) then
                               begin
                                 { reg2 is no longer in use }
                                 DebugMsg(SPeepholeOptimization + 'Mov2Nop 6 done',p);
