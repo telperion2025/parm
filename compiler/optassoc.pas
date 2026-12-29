@@ -44,6 +44,10 @@ unit optassoc;
     { does not change anything that the data flow analysis depends on }
     procedure ReorderAdditions(var n: tnode);
 
+    { the extension of an index to 64 bit is part of the instruction that
+      accesses the element, so it must not become a common subexpression }
+    procedure StripIndexExtensions(var n: tnode);
+
   implementation
 
     uses
@@ -299,6 +303,24 @@ unit optassoc;
     procedure ReorderAdditions(var n: tnode);
       begin
         foreachnodestatic(pm_postprocess,n,@reorder,nil);
+      end;
+
+
+    function stripindex(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        result:=fen_false;
+        if (n.nodetype=vecn) and
+           (tvecnode(n).left.resultdef.typ=arraydef) and
+           not is_packed_array(tvecnode(n).left.resultdef) and
+           not(cs_check_range in n.localswitches) and
+           (tarraydef(tvecnode(n).left.resultdef).elesize in [1,2,4,8,16]) then
+          strip_index_extension(tvecnode(n).right);
+      end;
+
+
+    procedure StripIndexExtensions(var n: tnode);
+      begin
+        foreachnodestatic(pm_postprocess,n,@stripindex,nil);
       end;
 
 end.

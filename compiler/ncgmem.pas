@@ -1147,6 +1147,9 @@ implementation
                           end;
                      end;
                    update_reference_offset(location.reference,extraoffset,mulsize);
+{$ifdef aarch64}
+                   strip_index_extension(right);
+{$endif aarch64}
                 end;
               { calculate from left to right }
               if not(location.loc in [LOC_CREFERENCE,LOC_REFERENCE]) then

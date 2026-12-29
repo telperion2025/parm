@@ -1373,6 +1373,13 @@ implementation
          RedoDFA:=MoveOutOfLoops(code) or RedoDFA;
 {$endif llvm}
 
+{$ifdef aarch64}
+{$ifndef llvm}
+       if cs_opt_nodecse in current_settings.optimizerswitches then
+         StripIndexExtensions(code);
+{$endif llvm}
+{$endif aarch64}
+
        if cs_opt_nodecse in current_settings.optimizerswitches then
          do_optcse(code,RedoDFA);
 
