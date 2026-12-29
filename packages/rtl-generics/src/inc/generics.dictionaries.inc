@@ -885,18 +885,20 @@ end;
 
 function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndex(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
+var
+  LHash: UInt32;
 begin
   if (GetTypeKind(TKey) = tkAString) and FPlainKeys then
-    AHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PAnsiString(@AKey)^))
+    LHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PAnsiString(@AKey)^))
   else if (GetTypeKind(TKey) = tkUString) and FPlainKeys then
-    AHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PUnicodeString(@AKey)^) * SizeOf(UnicodeChar))
+    LHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PUnicodeString(@AKey)^) * SizeOf(UnicodeChar))
   else if (SizeOf(TKey) = SizeOf(UInt32)) and FPlainKeys then
-    AHash := xxHash32Of(PUInt32(@AKey)^)
+    LHash := xxHash32Of(PUInt32(@AKey)^)
   else if (SizeOf(TKey) = SizeOf(UInt64)) and FPlainKeys then
-    AHash := xxHash32Of(PUInt64(@AKey)^)
+    LHash := xxHash32Of(PUInt64(@AKey)^)
   else
-    AHash := FEqualityComparer.GetHashCode(AKey);
-  AHash := AHash or UInt32.GetSignMask;
+    LHash := FEqualityComparer.GetHashCode(AKey);
+  AHash := LHash or UInt32.GetSignMask;
   Result := FindBucketIndexForHash(AItems, AKey, AHash);
 end;
 
@@ -904,11 +906,55 @@ function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexForHash(
   const AItems: TArray<TItem>; const AKey: TKey; var AHash: UInt32): SizeInt;
 var
   LLengthMask: SizeInt;
-  i, m: SizeInt;
+  i: SizeInt;
+  LItem: PItem;
   LHash: UInt32;
+begin
+  if FPlainKeys and (GetTypeKind(TKey) <> tkAString) and (GetTypeKind(TKey) <> tkUString) and
+     ((SizeOf(TKey) = SizeOf(UInt32)) or (SizeOf(TKey) = SizeOf(UInt64))) then
+  begin
+    LLengthMask := High(AItems);
+    if LLengthMask < 0 then
+      Exit(-1);
+
+    LHash := AHash;
+    i := 0;
+    repeat
+      Result := TProbeSequence.Probe(i, LHash) and LLengthMask;
+      LItem := @AItems[Result];
+
+      // Empty position
+      if (LItem.Hash and UInt32.GetSignMask) = 0 then
+        Exit(not Result); // insert!
+
+      // Same position?
+      if LItem.Hash = LHash then
+        if SizeOf(TKey) = SizeOf(UInt32) then
+        begin
+          if PUInt32(@AKey)^ = PUInt32(@LItem.Pair.Key)^ then
+            Exit;
+        end
+        else
+        begin
+          if PUInt64(@AKey)^ = PUInt64(@LItem.Pair.Key)^ then
+            Exit;
+        end;
+
+      Inc(i);
+    until false;
+  end
+  else
+    // last, so that the code above does not have to keep its variables for the call
+    Result := FindBucketIndexForHashAnyKey(AItems, AKey, AHash);
+end;
+
+function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexForHashAnyKey(
+  const AItems: TArray<TItem>; const AKey: TKey; const AHash: UInt32): SizeInt;
+var
+  LLengthMask: SizeInt;
+  i, m: SizeInt;
   LPlainKeys: Boolean;
 begin
-  LHash := AHash;
   LPlainKeys := FPlainKeys;
   m := Length(AItems);
 
@@ -916,7 +962,7 @@ begin
     Exit(-1);
 
   LLengthMask := m - 1;
-  Result := LHash and LLengthMask;
+  Result := AHash and LLengthMask;
 
   i := 0;
   repeat
@@ -927,7 +973,7 @@ begin
         Exit(not Result); // insert!
 
       // Same position?
-      if Hash = LHash then
+      if Hash = AHash then
       begin
         if (GetTypeKind(TKey) = tkAString) and LPlainKeys then
         begin
@@ -939,16 +985,6 @@ begin
           if PUnicodeString(@AKey)^ = PUnicodeString(@Pair.Key)^ then
             Exit;
         end
-        else if (SizeOf(TKey) = SizeOf(UInt32)) and LPlainKeys then
-        begin
-          if PUInt32(@AKey)^ = PUInt32(@Pair.Key)^ then
-            Exit;
-        end
-        else if (SizeOf(TKey) = SizeOf(UInt64)) and LPlainKeys then
-        begin
-          if PUInt64(@AKey)^ = PUInt64(@Pair.Key)^ then
-            Exit;
-        end
         else if FEqualityComparer.Equals(AKey, Pair.Key) then
           Exit;
       end;
@@ -956,7 +992,7 @@ begin
 
     Inc(i);
 
-    Result := TProbeSequence.Probe(i, LHash) and LLengthMask;
+    Result := TProbeSequence.Probe(i, AHash) and LLengthMask;
 
   until false;
 end;

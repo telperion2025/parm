@@ -109,8 +109,12 @@ interface
         procedure adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);override;
         procedure g_profilecode(list: TAsmList);override;
        private
-        function save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister): longint;
-        procedure load_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister);
+        { offset is the stack pointer offset behind the save area if the stack
+          pointer has already got its final value, or -1 to save with push }
+        function save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint): longint;
+        { offset is the stack pointer offset of the save area, or -1 to load with pop }
+        procedure load_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint);
+        function single_stack_adjustment(localsize: longint; out framesize: longint): boolean;
       end;
 
     procedure create_codegen;
@@ -1802,7 +1806,45 @@ implementation
 
   { *********** entry/exit code and address loading ************ }
 
-    function tcgaarch64.save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister): longint;
+    { Changing the stack pointer for each saved register pair creates a chain of
+      dependent instructions, which goes on through all calls. If possible, the
+      stack pointer is therefore changed only once in the entry and once in the
+      exit code. The layout of the stack frame is the same in both cases.
+      framesize returns the size of the complete frame, including the frame
+      pointer and the return address. }
+    function tcgaarch64.single_stack_adjustment(localsize: longint; out framesize: longint): boolean;
+
+      function savedsize(rt: tregistertype; lowsr, highsr: tsuperregister): longint;
+        var
+          sr: tsuperregister;
+        begin
+          result:=0;
+          for sr:=lowsr to highsr do
+            if sr in rg[rt].used_in_proc then
+              inc(result,8);
+          result:=align(result,16);
+        end;
+
+      var
+        savesize: longint;
+      begin
+        savesize:=savedsize(R_INTREGISTER,RS_X19,RS_X28)+savedsize(R_MMREGISTER,RS_D8,RS_D15);
+        framesize:=16+savesize+localsize;
+        result:=
+          (cs_opt_level2 in current_settings.optimizerswitches) and
+          { it can be one instruction longer }
+          not(cs_opt_size in current_settings.optimizerswitches) and
+          { the unwind codes describe the other sequence }
+          (target_info.system<>system_aarch64_win64) and
+          (current_procinfo.flags*[pi_no_framepointer_needed,pi_has_unwind_info,pi_has_assembler_block]=[]) and
+          (current_procinfo.procdef.proctypeoption<>potype_exceptfilter) and
+          (savesize+localsize<>0) and
+          { offset of the topmost pair }
+          (framesize-16<=504);
+      end;
+
+
+    function tcgaarch64.save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint): longint;
       var
         ref: treference;
         sr: tsuperregister;
@@ -1812,6 +1854,11 @@ implementation
         result:=0;
         reference_reset_base(ref,NR_SP,-16,ctempposinvalid,16,[]);
         ref.addressmode:=AM_PREINDEXED;
+        if offset>=0 then
+          begin
+            ref.addressmode:=AM_OFFSET;
+            ref.offset:=offset-16;
+          end;
         pairreg:=NR_NO;
         { for SEH on Win64 we can only store consecutive register pairs, others
           need to be stored with STR }
@@ -1867,6 +1914,8 @@ implementation
                   begin
                     inc(result,16);
                     list.concat(taicpu.op_reg_reg_ref(A_STP,pairreg,newreg(rt,sr,sub),ref));
+                    if offset>=0 then
+                      dec(ref.offset,16);
                     pairreg:=NR_NO
                   end;
             { one left -> store twice (stack must be 16 bytes aligned) }
@@ -1954,8 +2003,11 @@ implementation
         genloadframeforexcept,
         suppress_endprologue: boolean;
         ref: treference;
-        totalstackframesize: longint;
+        totalstackframesize,
+        framesize,
+        saveoffset: longint;
       begin
+        saveoffset:=-1;
         { on aarch64, we need to store the link register and the generate a frame pointer if the subroutine either
           - receives parameters on the stack
           - is not a leaf procedure
@@ -1977,7 +2029,22 @@ implementation
 
             if target_info.system=system_aarch64_win64 then
               include(current_procinfo.flags,pi_has_unwind_info);
-            if not(pi_no_framepointer_needed in current_procinfo.flags) then
+            if single_stack_adjustment(localsize,framesize) then
+              begin
+                list.concat(taicpu.op_reg_reg_const(A_SUB,NR_SP,NR_SP,framesize));
+                current_asmdata.asmcfi.cfa_def_cfa_offset(list,framesize);
+                { save frame pointer and return address }
+                reference_reset_base(ref,NR_SP,framesize-16,ctempposinvalid,16,[]);
+                list.concat(taicpu.op_reg_reg_ref(A_STP,NR_FP,NR_LR,ref));
+                current_asmdata.asmcfi.cfa_offset(list,NR_FP,-16);
+                current_asmdata.asmcfi.cfa_offset(list,NR_LR,-8);
+                { initialise frame pointer }
+                list.concat(taicpu.op_reg_reg_const(A_ADD,NR_FP,NR_SP,framesize-16));
+                current_asmdata.asmcfi.cfa_def_cfa_register(list,NR_FP);
+                current_asmdata.asmcfi.cfa_def_cfa_offset(list,2*sizeof(pint));
+                saveoffset:=framesize-16;
+              end
+            else if not(pi_no_framepointer_needed in current_procinfo.flags) then
               begin
                 { save stack pointer and return address }
                 reference_reset_base(ref,NR_SP,-16,ctempposinvalid,16,[]);
@@ -2025,12 +2092,14 @@ implementation
             totalstackframesize:=0;
             { save modified integer registers }
             inc(totalstackframesize,
-              save_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE));
+              save_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE,saveoffset));
+            if saveoffset>=0 then
+              dec(saveoffset,totalstackframesize);
             { only the lower 64 bits of the modified vector registers need to be
               saved; if the caller needs the upper 64 bits, it has to save them
               itself }
             inc(totalstackframesize,
-              save_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD));
+              save_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD,saveoffset));
 
             { allocate stack space }
             if localsize<>0 then
@@ -2044,7 +2113,8 @@ implementation
                 else
                   begin
                     current_procinfo.final_localsize:=localsize;
-                    g_stackpointer_alloc(list,localsize);
+                    if saveoffset<0 then
+                      g_stackpointer_alloc(list,localsize);
                     inc(totalstackframesize,localsize);
                   end;
               end;
@@ -2134,7 +2204,7 @@ implementation
       end;
 
 
-    procedure tcgaarch64.load_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister);
+    procedure tcgaarch64.load_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint);
       var
         ref: treference;
         sr, highestsetsr: tsuperregister;
@@ -2145,6 +2215,11 @@ implementation
       begin
         reference_reset_base(ref,NR_SP,16,ctempposinvalid,16,[]);
         ref.addressmode:=AM_POSTINDEXED;
+        if offset>=0 then
+          begin
+            ref.addressmode:=AM_OFFSET;
+            ref.offset:=offset;
+          end;
         regcount:=0;
         { due to SEH on Win64 we can only load consecutive registers and single
           ones are done using LDR, so we need to handle this differently there }
@@ -2195,6 +2270,8 @@ implementation
             if odd(regcount) then
               begin
                 list.concat(taicpu.op_reg_ref(A_LDR,newreg(rt,highestsetsr,sub),ref));
+                if offset>=0 then
+                  inc(ref.offset,16);
                 highestsetsr:=pred(highestsetsr);
               end;
             { load all (other) used registers pairwise }
@@ -2206,6 +2283,8 @@ implementation
                 else
                   begin
                     list.concat(taicpu.op_reg_reg_ref(A_LDP,newreg(rt,sr,sub),pairreg,ref));
+                    if offset>=0 then
+                      inc(ref.offset,16);
                     pairreg:=NR_NO
                   end;
           end;
@@ -2220,6 +2299,8 @@ implementation
         ref: treference;
         regsstored: boolean;
         sr: tsuperregister;
+        framesize,
+        offset: longint;
       begin
         if not(nostackframe) and
           { we do not need an exit stack frame when we never return
@@ -2247,12 +2328,26 @@ implementation
                     break;
                   end;
             { restore registers (and stack pointer) }
+            if single_stack_adjustment(current_procinfo.final_localsize,framesize) then
+              begin
+                offset:=current_procinfo.final_localsize;
+                load_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD,offset);
+                for sr:=RS_D8 to RS_D15 do
+                  if sr in rg[R_MMREGISTER].used_in_proc then
+                    inc(offset,8);
+                load_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE,align(offset,16));
+                reference_reset_base(ref,NR_SP,framesize-16,ctempposinvalid,16,[]);
+                list.concat(taicpu.op_reg_reg_ref(A_LDP,NR_FP,NR_LR,ref));
+                list.concat(taicpu.op_reg_reg_const(A_ADD,NR_SP,NR_SP,framesize));
+                list.concat(taicpu.op_none(A_RET));
+                exit;
+              end;
             if regsstored then
               begin
                 if current_procinfo.final_localsize<>0 then
                   handle_reg_imm12_reg(list,A_ADD,OS_ADDR,NR_SP,current_procinfo.final_localsize,NR_SP,NR_IP0,false,true);
-                load_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD);
-                load_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE);
+                load_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD,-1);
+                load_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE,-1);
                 { on Windows also restore SP even if the add should be enough
                   to have matching exit sequence to the entry sequence.
                   Skip for exceptfilters where FP points to parent's frame, not local frame. }

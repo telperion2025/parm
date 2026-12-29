@@ -1113,7 +1113,7 @@ implementation
              end;
 {$ifdef EXTDEBUG}
            { play save to avoid hard to find bugs, better fail at compile time }
-           A_ADD,
+           A_ADC,A_ADD,
            A_ADR,
            A_ADRP,
            A_AND,
@@ -1143,8 +1143,8 @@ implementation
            A_FMUL,
            A_FNEG,
            A_FNMADD,
-           A_FNMSUB,
-           A_FRINTX,
+           A_FNMSUB,A_FNMUL,
+           A_FRINTA,A_FRINTI,A_FRINTM,A_FRINTN,A_FRINTP,A_FRINTX,
            A_FRINTZ,
            A_FSQRT,
            A_FSUB,
@@ -1159,7 +1159,7 @@ implementation
            A_MOVI,
            A_MOVN,
            A_MOVZ,
-           A_MSUB,
+           A_MADD,A_MSUB,
            A_MUL,
            A_MVN,
            A_NEG,
@@ -1168,7 +1168,7 @@ implementation
            A_RBIT,
            A_ROR,
            A_RORV,
-           A_SBFX,
+           A_SBC,A_SBFX,
            A_SCVTF,
            A_FCVTZS,
            A_SDIV,

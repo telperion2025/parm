@@ -69,6 +69,8 @@ interface
         temps_finalized : boolean;
         lifewarnings_done : boolean;
         dfabuilder : TDFABuilder;
+        { see optregvar }
+        restorevars : TFPList;
         { Last temp offset of the parent procedure at the time exceptfilter
           code generation begins. Temps below this boundary belong to the parent
           and must be adjusted to FP-relative in the handler. Temps at or above
@@ -169,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,
+       optloop,optscalar,optvect,optpair,optregvar,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1244,6 +1246,10 @@ implementation
       begin
        RedoDFA:=false;
        lifewarnings_done:=false;
+{$ifndef llvm}
+       if cs_opt_scalarreplace in current_settings.optimizerswitches then
+         KeepVariablesInRegisters(code,restorevars);
+{$endif llvm}
        { inlining is a heuristics, so we do this very early }
        do_optinline(code,updated);
 
@@ -2464,6 +2470,9 @@ implementation
 
         dfabuilder.free;
         dfabuilder := nil;
+{$ifndef llvm}
+        RestoreVariables(restorevars);
+{$endif llvm}
 
         { restore symtablestack }
         remove_from_symtablestack;
