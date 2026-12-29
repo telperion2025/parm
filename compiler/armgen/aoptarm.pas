@@ -959,6 +959,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbStrb2Strb done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).loadReg(0,taicpu(p).oper[1]^.reg);
                   result:=RemoveCurrentP(p);
                 end
@@ -1024,6 +1025,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbAndImm2Uxtb done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).opcode:=A_UXTB;
                   taicpu(hp1).ops:=2;
                   taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
@@ -1073,6 +1075,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UXTHStrh2Strh done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).loadReg(0,taicpu(p).oper[1]^.reg);
                   result:=RemoveCurrentP(p);
                 end
@@ -1115,6 +1118,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxthAndImm2Uxth done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).opcode:=A_UXTH;
                   taicpu(hp1).ops:=2;
                   taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
@@ -1164,6 +1168,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbStrb2Strb done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).loadReg(0,taicpu(p).oper[1]^.reg);
                   result:=RemoveCurrentP(p);
                 end
@@ -1229,6 +1234,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbAndImm2Uxtb done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).opcode:=A_UXTB;
                   taicpu(hp1).ops:=2;
                   taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
@@ -1280,6 +1286,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxthStrh2Strh done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).loadReg(0,taicpu(p).oper[1]^.reg);
                   result:=RemoveCurrentP(p);
                 end
@@ -1351,6 +1358,7 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxthAndImm2Uxth done', p);
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
                   taicpu(hp1).opcode:=A_UXTH;
                   taicpu(hp1).ops:=2;
                   taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
@@ -1752,6 +1760,7 @@ Implementation
             not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
             begin
               DebugMsg('Peephole AndUxt2And done', p);
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
               taicpu(hp1).opcode:=A_AND;
               taicpu(hp1).ops:=3;
               taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
@@ -1774,6 +1783,7 @@ Implementation
             not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
             begin
               DebugMsg('Peephole AndSxt2And done', p);
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
               taicpu(hp1).opcode:=A_AND;
               taicpu(hp1).ops:=3;
               taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
