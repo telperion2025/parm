@@ -126,6 +126,15 @@ unit optregvar;
       end;
 
 
+    { taking the address counts as writing to the variable, reading its value
+      does not }
+    function getaccess(p: tnode): tnode;
+      begin
+        result:=p.getcopy;
+        result.flags:=result.flags-[nf_write,nf_modify,nf_address_taken];
+      end;
+
+
     { ptype(@x)^ -> type(x) }
     function foldaddress(var n: tnode; arg: pointer): foreachnoderesult;
       var
@@ -158,14 +167,14 @@ unit optregvar;
         if equal_defs(p.resultdef,n.resultdef) and
            (registerkind(n.resultdef)<>vr_none) then
           begin
-            hp:=p.getcopy;
+            hp:=getaccess(p);
             hp.flags:=hp.flags+n.flags*[nf_write,nf_modify];
           end
         else if (n.flags*[nf_write,nf_modify,nf_address_taken]=[]) and
            is_plain_ordinal(p.resultdef) and
            is_plain_ordinal(n.resultdef) and
            (p.resultdef.size=n.resultdef.size) then
-          hp:=ctypeconvnode.create_internal(p.getcopy,n.resultdef)
+          hp:=ctypeconvnode.create_internal(getaccess(p),n.resultdef)
         else
           exit;
         hp.fileinfo:=n.fileinfo;
@@ -289,6 +298,10 @@ unit optregvar;
                 (registerkind(n.resultdef)<>info^.newregable)) then
               exit;
             inc(info^.harmless);
+            { the argument of an inlined var parameter may still be marked as
+              written where its value is read, which would confuse the dfa }
+            if convert then
+              n.flags:=n.flags-[nf_write,nf_modify];
           end;
       end;
 
