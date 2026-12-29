@@ -115,7 +115,6 @@ interface
         { offset is the stack pointer offset of the save area, or -1 to load with pop }
         procedure load_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint);
         function single_stack_adjustment(localsize: longint; out framesize: longint): boolean;
-        function unused_saved_reg(rt: tregistertype; lowsr, highsr: tsuperregister): tsuperregister;
       end;
 
     procedure create_codegen;
@@ -1845,27 +1844,6 @@ implementation
       end;
 
 
-    { A callee saved register that isn't used in the routine. If the number of
-      registers to save is odd, it is saved and restored as well: on Apple
-      processors that is much faster than restoring a single register }
-    function tcgaarch64.unused_saved_reg(rt: tregistertype; lowsr, highsr: tsuperregister): tsuperregister;
-      var
-        highest: tsuperregister;
-      begin
-        highest:=highsr;
-        while (highest>lowsr) and
-              not(highest in rg[rt].used_in_proc) do
-          dec(highest);
-        if highest<highsr then
-          exit(highest+1);
-        for result:=highsr downto lowsr do
-          if not(result in rg[rt].used_in_proc) then
-            exit;
-        { the number of registers is even }
-        internalerror(2026122903);
-      end;
-
-
     function tcgaarch64.save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint): longint;
       var
         ref: treference;
@@ -1940,10 +1918,14 @@ implementation
                       dec(ref.offset,16);
                     pairreg:=NR_NO
                   end;
-            { one left -> store another one with it (stack must be 16 bytes aligned) }
+            { one left -> store twice (stack must be 16 bytes aligned).
+              Don't save and restore an unused register along with it instead:
+              on an Apple M4 that made short recursive routines up to 7% faster,
+              but dictionary lookups (FindBucketIndex of Generics.Collections)
+              35% slower, whichever register was used }
             if pairreg<>NR_NO then
               begin
-                list.concat(taicpu.op_reg_reg_ref(A_STP,pairreg,newreg(rt,unused_saved_reg(rt,lowsr,highsr),sub),ref));
+                list.concat(taicpu.op_reg_reg_ref(A_STP,pairreg,pairreg,ref));
                 inc(result,16);
               end;
           end;
@@ -2305,7 +2287,7 @@ implementation
           end
         else
           begin
-            { highest reg stored with an unused one? }
+            { highest reg stored twice? }
             highestsetsr:=RS_NO;
             for sr:=lowsr to highsr do
               if sr in rg[rt].used_in_proc then
@@ -2315,7 +2297,7 @@ implementation
                 end;
             if odd(regcount) then
               begin
-                list.concat(taicpu.op_reg_reg_ref(A_LDP,newreg(rt,highestsetsr,sub),newreg(rt,unused_saved_reg(rt,lowsr,highsr),sub),ref));
+                list.concat(taicpu.op_reg_ref(A_LDR,newreg(rt,highestsetsr,sub),ref));
                 if offset>=0 then
                   inc(ref.offset,16);
                 highestsetsr:=pred(highestsetsr);
@@ -2394,7 +2376,7 @@ implementation
                       lowestpair:=taicpu(previous.next)
                     else
                       lowestpair:=taicpu(list.first);
-                    if (lowestpair.opcode<>A_LDP) or
+                    if not(lowestpair.opcode in [A_LDP,A_LDR]) or
                        (lowestpair.oper[lowestpair.ops-1]^.ref^.offset<>0) then
                       internalerror(2026122902);
                     list.remove(lowestpair);
