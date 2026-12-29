@@ -36,7 +36,7 @@ implementation
     aasmdef,
 {$ifndef llvm}
     narmbas,
-    ncpuadd,ncpumat,ncpumem,ncpuinl,ncpucnv,ncpuset,ncpucon,ncpuflw,ncpuvec,naarch64util
+    ncpuadd,ncpumat,ncpumem,ncpuinl,ncpucnv,ncpuset,ncpucon,ncpuflw,ncpuvec,ncpupair,naarch64util
 {$else llvm}
     llvmnode
 {$endif llvm}

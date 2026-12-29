@@ -1823,19 +1823,16 @@ const
                       on left.right: a-b-c becomes b-c-a so we
                       need
                       1) insert a minus before b
-                      2) make the current node an add node, see below
+                      2) make the current node an add node
                     }
                     if nodetype=subn then
                       begin
                         taddnode(left).right:=cunaryminusnode.create(taddnode(left).right);
                         do_typecheckpass(taddnode(left).right);
+                        { not afterwards: if b+c is zero, the result is only a }
+                        nodetype:=addn;
                       end;
                     Result:=SwapRightWithLeftLeft;
-                    if nodetype=subn then
-                      begin
-                        Result.nodetype:=addn;
-                        do_typecheckpass(Result);
-                      end;
                     exit;
                   end;
 

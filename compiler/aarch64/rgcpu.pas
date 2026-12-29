@@ -34,10 +34,13 @@ unit rgcpu;
 
     type
       trgcpu=class(trgobj)
+        procedure do_register_allocation(list: TAsmList; headertai: tai); override;
         procedure do_spill_read(list: TAsmList; pos: tai; const spilltemp: treference; tempreg: tregister; orgsupreg: tsuperregister); override;
         procedure do_spill_written(list: TAsmList; pos: tai; const spilltemp: treference; tempreg: tregister; orgsupreg: tsuperregister); override;
         function get_spill_subreg(r: tregister): tsubregister; override;
        protected
+        { tempreg with the size of the register that is spilled }
+        function spillreg(tempreg: tregister; orgsupreg: tsuperregister): tregister;
         procedure do_spill_op(list: tasmlist; op: tasmop; pos: tai; const spilltemp: treference; tempreg: tregister; orgsupreg: tsuperregister);
       end;
 
@@ -45,6 +48,13 @@ unit rgcpu;
         procedure add_cpu_interferences(p: tai); override;
       end;
 
+    var
+      { There are instructions with an operand that is the first number in a
+        vector register. The register allocator only knows about normal register
+        operands, so these have R_SUBMMD1 as subregister until it is done.
+        Likewise, ZIP2 d0,v1.2d,v1.2d stands for DUP d0,v1.d[1]. If there are
+        any of these, this has to be set. }
+      has_element_operands : boolean = false;
 
 implementation
 
@@ -61,15 +71,57 @@ implementation
       end;
 
 
+    procedure trgcpu.do_register_allocation(list: TAsmList; headertai: tai);
+      var
+        p : tai;
+        i : longint;
+      begin
+        inherited do_register_allocation(list,headertai);
+        if (regtype<>R_MMREGISTER) or not has_element_operands then
+          exit;
+        has_element_operands:=false;
+        p:=headertai;
+        while assigned(p) do
+          begin
+            if p.typ<>ait_instruction then
+              { nothing }
+            else if (taicpu(p).opcode=A_ZIP2) and (getsubreg(taicpu(p).oper[0]^.reg)=R_SUBMMD) then
+              begin
+                taicpu(p).opcode:=A_DUP;
+                taicpu(p).loadindexedreg(1,newreg(R_MMREGISTER,getsupreg(taicpu(p).oper[1]^.reg),R_SUBMMD1),1);
+                taicpu(p).ops:=2;
+              end
+            else
+              for i:=0 to taicpu(p).ops-1 do
+                if (taicpu(p).oper[i]^.typ=top_reg) and
+                   (getregtype(taicpu(p).oper[i]^.reg)=R_MMREGISTER) and
+                   (getsubreg(taicpu(p).oper[i]^.reg)=R_SUBMMD1) then
+                  taicpu(p).loadindexedreg(i,taicpu(p).oper[i]^.reg,0);
+            p:=tai(p.next);
+          end;
+      end;
+
+
+    function trgcpu.spillreg(tempreg: tregister; orgsupreg: tsuperregister): tregister;
+      begin
+        result:=tempreg;
+        { an instruction can use only the first number of a vector register, and
+          also treat a register with a single number as a vector }
+        if (regtype=R_MMREGISTER) and
+           ((reginfo[orgsupreg].subreg=R_SUBMMWHOLE) or (reg_cgsize(tempreg)=OS_M128)) then
+          setsubreg(result,reginfo[orgsupreg].subreg);
+      end;
+
+
     procedure trgcpu.do_spill_read(list: TAsmList; pos: tai; const spilltemp: treference; tempreg: tregister; orgsupreg: tsuperregister);
       begin
-        do_spill_op(list,A_LDR,pos,spilltemp,tempreg,orgsupreg);
+        do_spill_op(list,A_LDR,pos,spilltemp,spillreg(tempreg,orgsupreg),orgsupreg);
       end;
 
 
     procedure trgcpu.do_spill_written(list: TAsmList; pos: tai; const spilltemp: treference; tempreg: tregister; orgsupreg: tsuperregister);
       begin
-        do_spill_op(list,A_STR,pos,spilltemp,tempreg,orgsupreg);
+        do_spill_op(list,A_STR,pos,spilltemp,spillreg(tempreg,orgsupreg),orgsupreg);
       end;
 
 

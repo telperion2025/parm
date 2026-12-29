@@ -154,6 +154,9 @@ unit aoptbase;
         Top_Shifterop: RegInOp := op.shifterop^.rs = Reg;
         Top_RegSet: RegInOp := getsupreg(Reg) in op.regset^;
         {$endif arm}
+        {$ifdef aarch64}
+        Top_IndexedReg: RegInOp := RegistersInterfere(Reg,op.indexedreg);
+        {$endif aarch64}
         Else RegInOp := False
       End
     End;

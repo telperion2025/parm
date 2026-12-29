@@ -315,7 +315,6 @@ unit optconstprop;
         result:=fen_true;
 
         changed:=false;
-        PBoolean(arg)^:=false;
 
         if not assigned(n) then
           exit;
@@ -401,7 +400,9 @@ unit optconstprop;
               end;
           end;
 
-        PBoolean(arg)^:=changed;
+        { this is called for every node, so the changes before must not be forgotten }
+        if changed then
+          PBoolean(arg)^:=true;
       end;
 
 

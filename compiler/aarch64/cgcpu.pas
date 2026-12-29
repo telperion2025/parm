@@ -601,7 +601,10 @@ implementation
           OS_F32:
             result:=rg[R_MMREGISTER].getregister(list,R_SUBMMS);
           OS_F64:
-            result:=rg[R_MMREGISTER].getregister(list,R_SUBMMD)
+            result:=rg[R_MMREGISTER].getregister(list,R_SUBMMD);
+          { calls and the entry code of procedures only preserve the lower half }
+          OS_M128:
+            result:=rg[R_MMREGISTER].getregister(list,R_SUBMMWHOLE)
           else
             internalerror(2014102701);
         end;

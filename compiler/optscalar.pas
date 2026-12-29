@@ -74,11 +74,14 @@ unit optscalar;
       defutil,defcmp,
       nutils,pass_1,
       nbas,ncal,ncnv,ncon,nflw,ninl,nld,nmem,nset,
-      paramgr,procinfo;
+      paramgr,procinfo,
+      optpair;
 
     const
       { how many parts may be in registers at once }
       max_float_parts = 24;
+      { and if two of them might share a register }
+      max_paired_float_parts = 40;
       max_int_parts = 12;
       { size of a loop after the loops inside it have been written out }
       max_unrolled_nodes = 2500;
@@ -957,7 +960,10 @@ unit optscalar;
         for i:=0 to partcount-1 do
           inc(total,parts[i].always);
         selected:=0;
-        available[true]:=max_float_parts;
+        if CanUsePairs then
+          available[true]:=max_paired_float_parts
+        else
+          available[true]:=max_float_parts;
         available[false]:=max_int_parts;
         repeat
           best:=-1;

@@ -651,7 +651,7 @@ implementation
       const
         { invalid sizes for aarch64 are 0 }
         subreg2bytesize: array[TSubRegister] of byte =
-          (0,0,0,0,4,8,0,0,0,4,8,0,0,0,0,0,0,0,0,0,0,0,0,8,16,0,16,16,16,16,16,16,16,16,16,16,16,16,16,16);
+          (0,0,0,0,4,8,0,0,0,4,8,16,0,0,0,0,0,0,0,0,0,0,0,8,16,0,16,16,16,16,16,16,16,16,16,16,16,16,16,16);
       var
         scalefactor: byte;
       begin
@@ -1188,7 +1188,7 @@ implementation
            A_UCVTF,
            A_UDIV,
            A_UMAX,A_UMAXV,A_UMIN,A_UMINV,A_UMOV,A_UMULL2,A_USHLL,A_USHLL2,A_USHR,
-           A_XTN,
+           A_XTN,A_ZIP1,A_ZIP2,
            A_UMULL,
            A_UMULH,
            A_UXTB,
