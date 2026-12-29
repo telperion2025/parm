@@ -597,13 +597,15 @@ Implementation
 
         <op> r2, r3, r1, <shiftop> #imm
       }
-      { do not handle ROR yet, only part of the instructions below support ROR as shifter operand }
-      if MatchInstruction(p,[A_LSL, A_LSR, A_ASR{, A_ROR}],[PF_None]) and
+      if MatchInstruction(p,[A_LSL, A_LSR, A_ASR, A_ROR],[PF_None]) and
          MatchOpType(taicpu(p),top_reg,top_reg,top_const) and
          GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
          MatchInstruction(hp1, [A_ADD, A_AND, A_BIC, A_CMP, A_CMN,
                                 A_EON, A_EOR, A_NEG, A_ORN, A_ORR,
                                 A_SUB, A_TST], [PF_None]) and
+         { only the logical instructions can rotate an operand }
+         ((taicpu(p).opcode<>A_ROR) or
+          MatchInstruction(hp1, [A_AND, A_BIC, A_EON, A_EOR, A_ORN, A_ORR, A_TST], [PF_None])) and
          RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) and
          (taicpu(hp1).ops >= 2) and
          { Currently we can't fold into another shifterop }

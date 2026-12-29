@@ -1321,7 +1321,7 @@ implementation
                for loops with more than one entry }
              and not(pi_has_label in flags) then
              begin
-               RedoDFA:=OptimizeInductionVariables(code);
+               RedoDFA:=OptimizeInductionVariables(code,@give_life_warnings);
              end;
 
            if RedoDFA then

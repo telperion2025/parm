@@ -612,6 +612,32 @@ const
         end;
 
 
+      { returns a and (b xor c) for (a and b) xor (a and c), or nil }
+      function combine_common_operand : tnode;
+
+        function common(a1,b,a2,c : tnode) : boolean;
+          begin
+            result:=a1.isequal(a2) and
+              equal_defs(a1.resultdef,a2.resultdef) and
+              equal_defs(b.resultdef,c.resultdef);
+            if result then
+              combine_common_operand:=caddnode.create_internal(andn,a1.getcopy,
+                caddnode.create_internal(nodetype,b.getcopy,c.getcopy));
+          end;
+
+        var
+          l,r : tbinarynode;
+        begin
+          result:=nil;
+          l:=tbinarynode(left);
+          r:=tbinarynode(right);
+          if not common(l.left,l.right,r.left,r.right) and
+             not common(l.left,l.right,r.right,r.left) and
+             not common(l.right,l.left,r.left,r.right) then
+            common(l.right,l.left,r.right,r.left);
+        end;
+
+
       function SwapRightWithLeftRight : tnode;
         var
           hp : tnode;
@@ -2072,7 +2098,10 @@ const
 
             if is_integer(ld) and is_integer(rd) then
               begin
-                if (cs_opt_level3 in current_settings.optimizerswitches) and
+                { not while parsing: a constant may get another type than the
+                  expression, e.g. in not(a xor a) if a is a byte }
+                if forinline and
+                   (cs_opt_level3 in current_settings.optimizerswitches) and
                    left.isequal(right) and not might_have_sideeffects(left) then
                   begin
                     case nodetype of
@@ -2229,6 +2258,26 @@ const
                  @IsAndOrAndNot,@TransformAndOrAndNot,Result) then
                  exit;
              end;
+            { optimize
+
+                (a and b) xor (a and c)
+
+                into
+
+                a and (b xor c), the same with or }
+            if (nodetype in [orn,xorn]) and
+               (left.nodetype=andn) and
+               (right.nodetype=andn) and
+               is_integer(ld) and
+               is_integer(rd) and
+               equal_defs(ld,rd) and
+               equal_defs(ld,resultdef) and
+               not(might_have_sideeffects(self)) then
+              begin
+                result:=combine_common_operand;
+                if assigned(result) then
+                  exit;
+              end;
             { optimize tests for a single bit:
               (a and one_bit_mask_const) = <> one_bit_mask_const
 

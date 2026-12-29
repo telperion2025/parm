@@ -31,8 +31,12 @@ unit optloop;
     uses
       node;
 
+    type
+      tnotifylifeinfo = procedure of object;
+
     function unroll_loop(node : tnode) : tnode;
-    function OptimizeInductionVariables(node : tnode) : boolean;
+    { reportlifeinfo is called before variables are replaced by pointers }
+    function OptimizeInductionVariables(node : tnode; reportlifeinfo : tnotifylifeinfo) : boolean;
     function optimize_record_writes(var n: tnode): boolean;
     function OptimizeForLoop(var node : tnode) : boolean;
 
@@ -225,7 +229,30 @@ unit optloop;
       end;
 
 
+{$if defined(aarch64)}
+      {$define neighbourpointers}
+{$endif}
+
+    const
+      { more pointers would take too many registers }
+      maxneighbours = 4;
+
     type
+      { an array whose elements around the loop variable are accessed in a loop, e.g.
+        a[i-1], a[i] and a[i+2]. The offset can usually not be part of an address
+        with an index, so a pointer to a[i] is kept instead }
+      tneighbours = record
+        { the array }
+        base : tnode;
+        { number of different elements, a[i] itself isn't counted }
+        offsets : array[0..1] of asizeint;
+        offsetcount : longint;
+        lowest : asizeint;
+        { the pointer points to a[i+bias] }
+        bias : asizeint;
+        temp : ttempcreatenode;
+      end;
+
       toptimizeinductionvariablescontext = object
         currforloop : tfornode;
         initcode,
@@ -234,6 +261,9 @@ unit optloop;
         initcodestatements,
         calccodestatements,
         deletecodestatements: tstatementnode;
+        neighbours : array[0..maxneighbours-1] of tneighbours;
+        nneighbours : longint;
+        reportlifeinfo : tnotifylifeinfo;
         ninductions : sizeint;
         inductions : array of record
           temp : ttempcreatenode;
@@ -243,7 +273,14 @@ unit optloop;
         containsnestedforloop,
         docalcatend : boolean;
         function findpreviousstrengthreduction(var n: tnode): boolean;
+        procedure preparecode;
         procedure addinduction(temp : ttempcreatenode; expr : tnode);
+{$ifdef neighbourpointers}
+        function getneighbour(n: tnode; out offset: asizeint): boolean;
+        function findneighbours(n: tnode): longint;
+        procedure collectneighbours(n: tnode);
+        function replaceneighbour(var n: tnode): boolean;
+{$endif neighbourpointers}
         function dostrengthreductiontest(var n: tnode): foreachnoderesult;
         procedure optimizeinductionvariablessingleforloop(var n: tnode);
       end;
@@ -278,7 +315,7 @@ unit optloop;
       end;
 
 
-    procedure toptimizeinductionvariablescontext.addinduction(temp : ttempcreatenode; expr : tnode);
+    procedure toptimizeinductionvariablescontext.preparecode;
       begin
         if not assigned(initcode) then
           begin
@@ -287,12 +324,250 @@ unit optloop;
             deletecode:=internalstatements(deletecodestatements);
             docalcatend:=not(foreachnodestatic(currforloop.t2,@checkcontinue,nil));
           end;
+      end;
+
+
+    procedure toptimizeinductionvariablescontext.addinduction(temp : ttempcreatenode; expr : tnode);
+      begin
+        preparecode;
         if ninductions>=length(inductions) then
           SetLength(inductions,4+ninductions+ninductions shr 1);
         inductions[ninductions].temp:=temp;
         inductions[ninductions].expr:=expr;
         inc(ninductions);
       end;
+
+
+{$ifdef neighbourpointers}
+    { is n an array in memory whose address doesn't change in the loop? }
+    function has_fixed_address(loop, n: tnode): boolean;
+      var
+        sym: tabstractvarsym;
+      begin
+        result:=false;
+        if (n.resultdef.typ<>arraydef) or
+           is_special_array(n.resultdef) or
+           is_packed_array(n.resultdef) then
+          exit;
+        case n.nodetype of
+          loadn:
+            begin
+              if not(tloadnode(n).symtableentry.typ in [staticvarsym,localvarsym,paravarsym]) or
+                 assigned(tloadnode(n).left) then
+                exit;
+              sym:=tabstractvarsym(tloadnode(n).symtableentry);
+              result:=(sym.varoptions*[vo_volatile,vo_is_thread_var,vo_is_weak_external]=[]) and
+                not sym.is_regvar(false);
+            end;
+          vecn:
+            result:=has_fixed_address(loop,tvecnode(n).left) and
+              not(cs_check_range in n.localswitches) and
+              is_loop_invariant(loop,tvecnode(n).right);
+          else
+            ;
+        end;
+      end;
+
+
+    { is n an element of an array next to the one selected by the loop variable? }
+    function toptimizeinductionvariablescontext.getneighbour(n: tnode; out offset: asizeint): boolean;
+      var
+        index, c: tnode;
+        dummy: longint;
+
+      { conversions done by the compiler because of the type of the index }
+      procedure skipconversions;
+        begin
+          while (index.nodetype=typeconvn) and
+                not(nf_explicit in index.flags) and
+                is_integer(index.resultdef) and
+                is_integer(ttypeconvnode(index).left.resultdef) do
+            index:=ttypeconvnode(index).left;
+        end;
+
+      begin
+        result:=false;
+        offset:=0;
+        if (n.nodetype<>vecn) or
+           (cs_check_range in n.localswitches) or
+           not is_normal_array(tvecnode(n).left.resultdef) or
+           is_packed_array(tvecnode(n).left.resultdef) or
+           not is_integer(currforloop.left.resultdef) or
+           { otherwise, the size of the elements has to be multiplied anyway }
+           not ispowerof2(tcgvecnode(n).get_mul_size,dummy) or
+           (tcgvecnode(n).get_mul_size>16) then
+          exit;
+        index:=tvecnode(n).right;
+        skipconversions;
+        if (index.nodetype in [addn,subn]) and
+           is_integer(index.resultdef) and
+           not(cs_check_overflow in index.localswitches) then
+          begin
+            c:=tbinarynode(index).right;
+            if (index.nodetype=addn) and
+               (c.nodetype<>ordconstn) then
+              begin
+                c:=tbinarynode(index).left;
+                index:=tbinarynode(index).right;
+              end
+            else
+              begin
+                if index.nodetype=subn then
+                  offset:=-1
+                else
+                  offset:=1;
+                index:=tbinarynode(index).left;
+              end;
+            if (c.nodetype<>ordconstn) or
+               (tordconstnode(c).value<-1000) or
+               (tordconstnode(c).value>1000) then
+              exit;
+            if offset=0 then
+              offset:=1;
+            offset:=offset*asizeint(tordconstnode(c).value.svalue);
+            skipconversions;
+          end;
+        result:=
+          index.isequal(currforloop.left) and
+          (index.flags*[nf_write,nf_modify]=[]) and
+          has_fixed_address(currforloop,tvecnode(n).left);
+      end;
+
+
+    function toptimizeinductionvariablescontext.findneighbours(n: tnode): longint;
+      begin
+        for result:=0 to nneighbours-1 do
+          if equal_defs(neighbours[result].base.resultdef,tvecnode(n).left.resultdef) and
+             neighbours[result].base.isequal(tvecnode(n).left) then
+            exit;
+        result:=-1;
+      end;
+
+
+    procedure toptimizeinductionvariablescontext.collectneighbours(n: tnode);
+      var
+        i, j: longint;
+        offset: asizeint;
+      begin
+        if not getneighbour(n,offset) then
+          exit;
+        i:=findneighbours(n);
+        if i<0 then
+          begin
+            if nneighbours=maxneighbours then
+              exit;
+            i:=nneighbours;
+            inc(nneighbours);
+            fillchar(neighbours[i],sizeof(neighbours[i]),0);
+            neighbours[i].base:=tvecnode(n).left.getcopy;
+          end;
+        if offset=0 then
+          exit;
+        with neighbours[i] do
+          begin
+            if offset<lowest then
+              lowest:=offset;
+            { offsets smaller than -256 cannot be part of an instruction }
+            if lowest*asizeint(tcgvecnode(n).get_mul_size)<-256 then
+              bias:=lowest;
+            for j:=0 to offsetcount-1 do
+              if offsets[j]=offset then
+                exit;
+            if offsetcount>high(offsets) then
+              exit;
+            offsets[offsetcount]:=offset;
+            inc(offsetcount);
+          end;
+      end;
+
+
+    function toptimizeinductionvariablescontext.replaceneighbour(var n: tnode): boolean;
+      var
+        i: longint;
+        offset, size: asizeint;
+        nn: tnode;
+        startvaltemp: ttempcreatenode;
+        op: tinlinenumber;
+        nflags: tnodeflags;
+      begin
+        result:=false;
+        if (nneighbours=0) or
+           not getneighbour(n,offset) then
+          exit;
+        i:=findneighbours(n);
+        if (i<0) or
+           (neighbours[i].offsetcount<2) then
+          exit;
+        size:=tcgvecnode(n).get_mul_size;
+        with neighbours[i] do
+          begin
+            if not assigned(temp) then
+              begin
+                if not changedforloop then
+                  reportlifeinfo();
+                changedforloop:=true;
+                preparecode;
+                temp:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
+                addstatement(initcodestatements,temp);
+                startvaltemp:=maybereplacewithtemp(currforloop.right,initcode,initcodestatements,
+                  currforloop.right.resultdef.size,true);
+                { address of the array + (first value+bias-lowrange)*size }
+                nn:=ctypeconvnode.create_internal(
+                  ctypeconvnode.create_internal(currforloop.right.getcopy,currforloop.left.resultdef),
+                  sinttype);
+                nn:=caddnode.create_internal(muln,nn,cordconstnode.create(size,sinttype,false));
+                nn:=caddnode.create_internal(addn,
+                  ctypeconvnode.create_internal(caddrnode.create_internal(base.getcopy),voidpointertype),nn);
+                offset:=(bias-asizeint(tarraydef(base.resultdef).lowrange))*size;
+                { it is increased at the begin of the loop }
+                if not docalcatend then
+                  if lnf_backward in currforloop.loopflags then
+                    inc(offset,size)
+                  else
+                    dec(offset,size);
+                nn:=caddnode.create_internal(addn,nn,cordconstnode.create(offset,sinttype,false));
+                addstatement(initcodestatements,cassignmentnode.create_internal(ctemprefnode.create(temp),nn));
+                if lnf_backward in currforloop.loopflags then
+                  op:=in_dec_x
+                else
+                  op:=in_inc_x;
+                nn:=cinlinenode.createintern(op,false,
+                  ccallparanode.create(ctemprefnode.create(temp),
+                  ccallparanode.create(cordconstnode.create(size,sizeuinttype,false),nil)));
+                nn.localswitches:=nn.localswitches-[cs_check_range,cs_check_overflow];
+                addstatement(calccodestatements,nn);
+                if assigned(startvaltemp) then
+                  addstatement(deletecodestatements,ctempdeletenode.create(startvaltemp));
+                addstatement(deletecodestatements,ctempdeletenode.create(temp));
+                getneighbour(n,offset);
+              end;
+            nn:=ctypeconvnode.create_internal(ctemprefnode.create(temp),
+              cpointerdef.getreusable(n.resultdef));
+            offset:=(offset-bias)*size;
+            if offset<>0 then
+              nn:=ctypeconvnode.create_internal(
+                caddnode.create_internal(addn,ctypeconvnode.create_internal(nn,voidpointertype),
+                  cordconstnode.create(offset,sinttype,false)),
+                cpointerdef.getreusable(n.resultdef));
+            nn:=cderefnode.create(nn);
+            nflags:=n.flags*[nf_write,nf_modify];
+            nn.fileinfo:=n.fileinfo;
+            n.free;
+            n:=nn;
+            do_firstpass(n);
+            { otherwise assignments to the elements would be removed }
+            n.flags:=n.flags+nflags;
+          end;
+        result:=true;
+      end;
+
+
+    function collectneighbours_callback(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        toptimizeinductionvariablescontext(arg^).collectneighbours(n);
+        result:=fen_false;
+      end;
+{$endif neighbourpointers}
 
 
     { checks if the strength of n can be reduced, currforloop is the tforloop being considered }
@@ -382,6 +657,10 @@ unit optloop;
             end;
           vecn:
             begin
+{$ifdef neighbourpointers}
+              if replaceneighbour(n) then
+                exit(fen_norecurse_false);
+{$endif neighbourpointers}
               { is the index the counter variable? }
               if not(is_special_array(tvecnode(n).left.resultdef)) and
                 not(is_packed_array(tvecnode(n).left.resultdef)) and
@@ -488,6 +767,7 @@ unit optloop;
         loopcodestatements,
         newcodestatements : tstatementnode;
         newfor,oldn : tnode;
+        i : longint;
       begin
         { do we have DFA available? }
         if pi_dfaavailable in current_procinfo.flags then
@@ -503,9 +783,21 @@ unit optloop;
         deletecodestatements:=nil;
         ninductions:=0;
         docalcatend:=false;
+        nneighbours:=0;
+{$ifdef neighbourpointers}
+        { only the innermost loops are worth the registers }
+        if not has_node_of_type(tfornode(n).t2,[forn,whilerepeatn]) then
+          foreachnodestatic(pm_postprocess,tfornode(n).t2,@collectneighbours_callback,@self);
+{$endif neighbourpointers}
         { find all expressions being candidates for strength reduction
           and replace them }
-        foreachnodestatic(pm_postprocess,n,@dostrengthreductiontest_callback,@self);
+        foreachnodestatic(pm_postprocess,tfornode(n).t2,@dostrengthreductiontest_callback,@self);
+
+        for i:=0 to nneighbours-1 do
+          begin
+            neighbours[i].base.free;
+            neighbours[i].base:=nil;
+          end;
 
         { clue everything together }
         if assigned(initcode) then
@@ -555,7 +847,7 @@ unit optloop;
       end;
 
 
-    function OptimizeInductionVariables(node : tnode) : boolean;
+    function OptimizeInductionVariables(node : tnode; reportlifeinfo : tnotifylifeinfo) : boolean;
       var
         ctx : toptimizeinductionvariablescontext;
       begin
@@ -563,6 +855,7 @@ unit optloop;
         if not(pi_dfaavailable in current_procinfo.flags) then
           exit;
         ctx.changedforloop:=false;
+        ctx.reportlifeinfo:=reportlifeinfo;
         foreachnodestatic(pm_postprocess,node,@optimizeinductionvariablessingleforloop_static,@ctx);
         Result:=ctx.changedforloop;
       end;
