@@ -981,11 +981,11 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbUxth2Uxtb done', p);
-                  AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
-                  taicpu(p).loadReg(0,taicpu(hp1).oper[0]^.reg);
-                  asml.remove(hp1);
-                  hp1.free;
-                  result:=true;
+                  { reg3 may still be in use between both instructions }
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+                  taicpu(hp1).opcode:=A_UXTB;
+                  taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
+                  result:=RemoveCurrentP(p);
                 end
               {
                 change
@@ -1003,11 +1003,11 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbUxtb2Uxtb done', p);
-                  AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
-                  taicpu(p).loadReg(0,taicpu(hp1).oper[0]^.reg);
-                  asml.remove(hp1);
-                  hp1.free;
-                  result:=true;
+                  { reg3 may still be in use between both instructions }
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+                  taicpu(hp1).opcode:=A_UXTB;
+                  taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
+                  result:=RemoveCurrentP(p);
                 end
               {
                 change
@@ -1190,11 +1190,11 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbSxth2Sxtb done', p);
-                  AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
-                  taicpu(p).loadReg(0,taicpu(hp1).oper[0]^.reg);
-                  asml.remove(hp1);
-                  hp1.free;
-                  result:=true;
+                  { reg3 may still be in use between both instructions }
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+                  taicpu(hp1).opcode:=A_SXTB;
+                  taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
+                  result:=RemoveCurrentP(p);
                 end
               {
                 change
@@ -1212,11 +1212,11 @@ Implementation
                 not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbSxtb2Sxtb done', p);
-                  AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
-                  taicpu(p).loadReg(0,taicpu(hp1).oper[0]^.reg);
-                  asml.remove(hp1);
-                  hp1.free;
-                  result:=true;
+                  { reg3 may still be in use between both instructions }
+                  AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+                  taicpu(hp1).opcode:=A_SXTB;
+                  taicpu(hp1).loadReg(1,taicpu(p).oper[1]^.reg);
+                  result:=RemoveCurrentP(p);
                 end
               {
                 change

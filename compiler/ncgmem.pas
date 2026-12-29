@@ -1125,6 +1125,13 @@ implementation
                          end;
                        rightp:=@right;
                      end;
+{$ifdef cpu64bitaddr}
+                   { a 32 bit (or smaller) addition can wrap around, the
+                     calculation of the address can not }
+                   if rightp^.resultdef.size<sizeof(pint) then
+                     { nothing to combine }
+                   else
+{$endif cpu64bitaddr}
                    if rightp^.nodetype=addn then
                      begin
                         if taddnode(rightp^).right.nodetype=ordconstn then

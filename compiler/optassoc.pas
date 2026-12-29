@@ -306,6 +306,19 @@ unit optassoc;
       end;
 
 
+    { a 32 bit addition or subtraction can wrap around. The code generator moves
+      the constant of such an index to the address, so the extension must stay
+      visible there }
+    function index_can_wrap(n: tnode): boolean;
+      begin
+        while (n.nodetype=typeconvn) and
+              is_integer(n.resultdef) do
+          n:=ttypeconvnode(n).left;
+        result:=(n.nodetype in [addn,subn]) and
+          (n.resultdef.size<8);
+      end;
+
+
     function stripindex(var n: tnode; arg: pointer): foreachnoderesult;
       begin
         result:=fen_false;
@@ -313,7 +326,8 @@ unit optassoc;
            (tvecnode(n).left.resultdef.typ=arraydef) and
            not is_packed_array(tvecnode(n).left.resultdef) and
            not(cs_check_range in n.localswitches) and
-           (tarraydef(tvecnode(n).left.resultdef).elesize in [1,2,4,8,16]) then
+           (tarraydef(tvecnode(n).left.resultdef).elesize in [1,2,4,8,16]) and
+           not index_can_wrap(tvecnode(n).right) then
           strip_index_extension(tvecnode(n).right);
       end;
 

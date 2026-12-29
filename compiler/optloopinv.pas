@@ -35,8 +35,8 @@
     while t[i]<>x do
       inc(i);
 
-  The same is done with constants that cannot be part of an instruction, and with
-  the addresses of arrays in memory.
+  The same is done with constants that cannot be part of an instruction, with
+  floating point constants, and with the addresses of arrays in memory.
 }
 unit optloopinv;
 
@@ -75,6 +75,14 @@ unit optloopinv;
       maxvalues = 0;
       maxused = 0;
 {$endif}
+      { the same for floating point constants }
+{$ifdef aarch64}
+      maxrealvalues = 8;
+      maxrealused = 22;
+{$else}
+      maxrealvalues = 0;
+      maxrealused = 0;
+{$endif}
       { more different variables are not worth the time }
       maxvars = 60;
 
@@ -86,6 +94,9 @@ unit optloopinv;
         isarray: boolean;
         { constant if sym is nil }
         value: tconstexprint;
+        { floating point constant }
+        isreal: boolean;
+        realvalue: bestreal;
         def: tdef;
         { number of accesses, and how many of them can be replaced }
         total,
@@ -99,16 +110,23 @@ unit optloopinv;
         { variables that are probably in a register }
         regs: array[0..maxused] of pointer;
         regcount: longint;
+        { the same for floating point registers }
+        realregs: array[0..maxrealused] of pointer;
+        realregcount: longint;
         possible: boolean;
         procedure init;
         function findvar(n: tnode): longint;
         function findconst(n: tnode): longint;
         function findarray(n: tnode): longint;
+        function findreal(n: tnode): longint;
         procedure useconst(n: tnode);
+        procedure usereal(n: tnode);
         procedure useregister(p: pointer);
+        procedure userealregister(p: pointer);
         procedure checknode(n: tnode);
         function select: boolean;
         procedure replaceconst(var n: tnode);
+        procedure replacereal(var n: tnode);
         function build(loop: tnode): tnode;
       end;
       ploopinfo = ^tloopinfo;
@@ -204,12 +222,26 @@ unit optloopinv;
       end;
 
 
+    { is n a floating point constant that should be in a register? Comparing with
+      0 does not need one }
+    function is_real_operand(n: tnode): boolean;
+      begin
+        result:=(maxrealvalues>0) and
+          (n.nodetype=realconstn) and
+          (trealconstnode(n).value_real<>0.0) and
+          (n.resultdef.typ=floatdef) and
+          (tfloatdef(n.resultdef).floattype in [s32real,s64real]) and
+          not(nf_address_taken in n.flags);
+      end;
+
+
     { ************************** tloopinfo ************************** }
 
     procedure tloopinfo.init;
       begin
         valuecount:=0;
         regcount:=0;
+        realregcount:=0;
         possible:=true;
       end;
 
@@ -257,6 +289,7 @@ unit optloopinv;
       begin
         for result:=0 to valuecount-1 do
           if not assigned(values[result].sym) and
+             not values[result].isreal and
              (values[result].value=tordconstnode(n).value) and
              (values[result].def=n.resultdef) then
             exit;
@@ -267,6 +300,25 @@ unit optloopinv;
         inc(valuecount);
         fillchar(values[result],sizeof(values[result]),0);
         values[result].value:=tordconstnode(n).value;
+        values[result].def:=n.resultdef;
+      end;
+
+
+    function tloopinfo.findreal(n: tnode): longint;
+      begin
+        for result:=0 to valuecount-1 do
+          if values[result].isreal and
+             (CompareByte(values[result].realvalue,trealconstnode(n).value_real,sizeof(bestreal))=0) and
+             (values[result].def=n.resultdef) then
+            exit;
+        result:=-1;
+        if valuecount=maxvars then
+          exit;
+        result:=valuecount;
+        inc(valuecount);
+        fillchar(values[result],sizeof(values[result]),0);
+        values[result].isreal:=true;
+        values[result].realvalue:=trealconstnode(n).value_real;
         values[result].def:=n.resultdef;
       end;
 
@@ -357,6 +409,28 @@ unit optloopinv;
       end;
 
 
+    procedure tloopinfo.usereal(n: tnode);
+      begin
+        if is_real_operand(n) then
+          findreal(n);
+      end;
+
+
+    procedure tloopinfo.userealregister(p: pointer);
+      var
+        i: longint;
+      begin
+        for i:=0 to realregcount-1 do
+          if realregs[i]=p then
+            exit;
+        if realregcount<=maxrealused then
+          begin
+            realregs[realregcount]:=p;
+            inc(realregcount);
+          end;
+      end;
+
+
     procedure tloopinfo.checknode(n: tnode);
       var
         i: longint;
@@ -382,15 +456,23 @@ unit optloopinv;
                   i:=findvar(n);
                   if i>=0 then
                     inc(values[i].total)
-                  else if tabstractvarsym(tloadnode(n).symtableentry).is_regvar(false) and
-                    (tabstractvarsym(tloadnode(n).symtableentry).vardef.typ<>floatdef) then
-                    useregister(tloadnode(n).symtableentry);
+                  else if tabstractvarsym(tloadnode(n).symtableentry).is_regvar(false) then
+                    begin
+                      if tabstractvarsym(tloadnode(n).symtableentry).vardef.typ<>floatdef then
+                        useregister(tloadnode(n).symtableentry)
+                      else
+                        userealregister(tloadnode(n).symtableentry);
+                    end;
                 end;
             end;
           temprefn:
-            if (ti_may_be_in_reg in ttemprefnode(n).tempflags) and
-               (n.resultdef.typ<>floatdef) then
-              useregister(ttemprefnode(n).tempinfo);
+            if ti_may_be_in_reg in ttemprefnode(n).tempflags then
+              begin
+                if n.resultdef.typ<>floatdef then
+                  useregister(ttemprefnode(n).tempinfo)
+                else
+                  userealregister(ttemprefnode(n).tempinfo);
+              end;
           vecn:
             if not(cs_check_range in n.localswitches) and
                has_element_address(tvecnode(n).left.resultdef) then
@@ -434,6 +516,13 @@ unit optloopinv;
                 useconst(tbinarynode(n).left);
               if is_expensive_const(n.nodetype,tbinarynode(n).right,opsize) then
                 useconst(tbinarynode(n).right);
+              usereal(tbinarynode(n).left);
+              usereal(tbinarynode(n).right);
+            end;
+          slashn,ltn,lten,gtn,gten,equaln,unequaln:
+            begin
+              usereal(tbinarynode(n).left);
+              usereal(tbinarynode(n).right);
             end;
           else
             ;
@@ -444,7 +533,7 @@ unit optloopinv;
     { selects the values that are put into registers }
     function tloopinfo.select: boolean;
       var
-        i, count: longint;
+        i, count, realcount: longint;
 
       procedure createtemp(var v: tvalueinfo);
         var
@@ -463,6 +552,7 @@ unit optloopinv;
 
       begin
         count:=0;
+        realcount:=0;
         { addresses are more important than constants }
         for i:=0 to valuecount-1 do
           if assigned(values[i].sym) and
@@ -476,13 +566,22 @@ unit optloopinv;
              (values[i].sym.typ=staticvarsym) then
             createtemp(values[i]);
         for i:=0 to valuecount-1 do
-          if not assigned(values[i].sym) then
+          if not assigned(values[i].sym) and
+             not values[i].isreal then
             createtemp(values[i]);
         for i:=0 to valuecount-1 do
           if values[i].isarray and
              (values[i].sym.typ<>staticvarsym) then
             createtemp(values[i]);
-        result:=count>0;
+        for i:=0 to valuecount-1 do
+          if values[i].isreal and
+             (realcount<maxrealvalues) and
+             (realcount+realregcount<maxrealused) then
+            begin
+              inc(realcount);
+              values[i].temp:=ctempcreatenode.create(values[i].def,values[i].def.size,tt_persistent,true);
+            end;
+        result:=count+realcount>0;
       end;
 
 
@@ -494,6 +593,7 @@ unit optloopinv;
         for i:=0 to valuecount-1 do
           if assigned(values[i].temp) and
              not assigned(values[i].sym) and
+             not values[i].isreal and
              (values[i].value=tordconstnode(n).value) and
              (values[i].def=n.resultdef) then
             begin
@@ -504,6 +604,25 @@ unit optloopinv;
               do_firstpass(n);
               exit;
             end;
+      end;
+
+
+    procedure tloopinfo.replacereal(var n: tnode);
+      var
+        i: longint;
+        hp: tnode;
+      begin
+        if not is_real_operand(n) then
+          exit;
+        i:=findreal(n);
+        if (i<0) or
+           not assigned(values[i].temp) then
+          exit;
+        hp:=ctemprefnode.create(values[i].temp);
+        hp.fileinfo:=n.fileinfo;
+        n.free;
+        n:=hp;
+        do_firstpass(n);
       end;
 
 
@@ -579,6 +698,13 @@ unit optloopinv;
                 info^.replaceconst(tbinarynode(n).left);
               if is_expensive_const(n.nodetype,tbinarynode(n).right,opsize) then
                 info^.replaceconst(tbinarynode(n).right);
+              info^.replacereal(tbinarynode(n).left);
+              info^.replacereal(tbinarynode(n).right);
+            end;
+          slashn,ltn,lten,gtn,gten,equaln,unequaln:
+            begin
+              info^.replacereal(tbinarynode(n).left);
+              info^.replacereal(tbinarynode(n).right);
             end;
           else
             ;
@@ -610,6 +736,8 @@ unit optloopinv;
               else if assigned(values[i].sym) then
                 value:=ctypeconvnode.create_internal(
                   cloadnode.create(values[i].sym,values[i].sym.owner),voidpointertype)
+              else if values[i].isreal then
+                value:=crealconstnode.create(values[i].realvalue,values[i].def)
               else
                 value:=cordconstnode.create(values[i].value,values[i].def,false);
               addstatement(statements,cassignmentnode.create_internal(
