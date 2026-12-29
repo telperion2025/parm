@@ -274,7 +274,7 @@ type
     function GetOrAddMutableValue(const AKey: TKey): PValue; inline;
     function GetMutableValue(const AKey: TKey): PValue; inline;
     function TryGetMutableValue(const AKey: TKey; out APValue: PValue): Boolean;
-    function TryGetValue(const AKey: TKey; out AValue: TValue): Boolean;
+    function TryGetValue(const AKey: TKey; out AValue: TValue): Boolean; inline;
     function TryAdd(const AKey: TKey; const AValue: TValue): Boolean;
     function TryGetEqualKey(const AKey: TKey; out AFoundKey: TKey): Boolean;
     procedure AddOrSetValue(const AKey: TKey; const AValue: TValue);
@@ -298,6 +298,10 @@ type
     end;
   protected
     procedure NotifyIndexChange(AFrom, ATo: SizeInt); virtual;
+    // For keys other than integers and pointers. This is a separate routine because calls
+    // would cost time in the short routine for integer keys, even if they are not executed
+    function FindBucketIndexForHashAnyKey(const AItems: TArray<TItem>; const AKey: TKey;
+      const AHash: UInt32): SizeInt;
     function DoRemove(AIndex: SizeInt; ACollectionNotification: TCollectionNotification): TValue; override;
     function FindBucketIndex(const AItems: TArray<TItem>; const AKey: TKey; out AHash: UInt32): SizeInt; override; overload;
     function FindBucketIndexForHash(const AItems: TArray<TItem>; const AKey: TKey;

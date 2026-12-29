@@ -56,6 +56,7 @@ Interface
         function RemoveSuperfluousFMov(const p: tai; movp: tai; const optimizer: string): boolean;
         function OptPass1Shift(var p: tai): boolean;
         function OptPass1Data(var p: tai): boolean;
+        function OptPass1MUL(var p: tai): boolean;
         function OptPass1FData(var p: tai): Boolean;
         function OptPass1STP(var p: tai): boolean;
         function OptPass1Mov(var p: tai): boolean;
@@ -73,6 +74,7 @@ Interface
         function PostPeepholeOptAND(var p: tai): Boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
         function PostPeepholeOptTST(var p: tai): Boolean;
+        function PostPeepholeOptCall(var p: tai): Boolean;
       protected
         { Like UpdateUsedRegs, but ignores deallocations }
         class procedure UpdateIntRegsNoDealloc(var AUsedRegs: TAllUsedRegs; p: Tai); static;
@@ -86,7 +88,9 @@ Interface
 Implementation
 
   uses
+    systems,
     aasmbase,
+    symconst,
     aoptbase,
     aoptutils,
     cgutils,
@@ -700,6 +704,81 @@ Implementation
     begin
       Result := GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
         RemoveSuperfluousMove(p, hp1, 'DataMov2Data');
+    end;
+
+
+  function TCpuAsmOptimizer.OptPass1MUL(var p: tai): boolean;
+    var
+      hp1, hp2: tai;
+      addend: tregister;
+      op: tasmop;
+    begin
+      Result:=OptPass1Data(p);
+      if Result then
+        exit;
+      {
+        change
+          mul reg1,reg2,reg3
+          add reg4,reg5,reg1
+          dealloc reg1
+        to
+          madd reg4,reg2,reg3,reg5
+        and the same with sub and msub
+      }
+      if MatchInstruction(p,A_MUL,[C_None],[PF_None]) and
+        (taicpu(p).ops=3) and
+        MatchOpType(taicpu(p),top_reg,top_reg,top_reg) and
+        GetNextInstructionUsingReg(p,hp1,taicpu(p).oper[0]^.reg) and
+        MatchInstruction(hp1,[A_ADD,A_SUB],[PF_None]) and
+        (taicpu(hp1).condition=C_None) and
+        (taicpu(hp1).ops=3) and
+        MatchOpType(taicpu(hp1),top_reg,top_reg,top_reg) and
+        (getsubreg(taicpu(hp1).oper[0]^.reg)=getsubreg(taicpu(p).oper[0]^.reg)) and
+        (getsupreg(taicpu(hp1).oper[0]^.reg)<=RS_X30) and
+        not(MatchOperand(taicpu(hp1).oper[1]^,taicpu(hp1).oper[2]^)) then
+        begin
+          op:=A_MADD;
+          if MatchOperand(taicpu(hp1).oper[2]^,taicpu(p).oper[0]^) then
+            begin
+              addend:=taicpu(hp1).oper[1]^.reg;
+              if taicpu(hp1).opcode=A_SUB then
+                op:=A_MSUB;
+            end
+          else if (taicpu(hp1).opcode=A_ADD) and
+            MatchOperand(taicpu(hp1).oper[1]^,taicpu(p).oper[0]^) then
+            addend:=taicpu(hp1).oper[2]^.reg
+          else
+            exit;
+          if (getsubreg(addend)<>getsubreg(taicpu(p).oper[0]^.reg)) or
+            SuperRegistersEqual(addend,taicpu(p).oper[0]^.reg) or
+            { number 31 is the zero register in madd, but may be the stack pointer here }
+            (getsupreg(addend)>RS_X30) or
+            RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1) or
+            RegModifiedBetween(taicpu(p).oper[2]^.reg,p,hp1) then
+            exit;
+          if not SuperRegistersEqual(taicpu(hp1).oper[0]^.reg,taicpu(p).oper[0]^.reg) then
+            begin
+              TransferUsedRegs(TmpUsedRegs);
+              hp2:=p;
+              repeat
+                UpdateUsedRegs(TmpUsedRegs,tai(hp2.Next));
+              until not GetNextInstruction(hp2,hp2) or (hp2=hp1);
+              if (hp2<>hp1) or
+                RegUsedAfterInstruction(taicpu(p).oper[0]^.reg,hp1,TmpUsedRegs) then
+                exit;
+            end;
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+          AllocRegBetween(taicpu(p).oper[2]^.reg,p,hp1,UsedRegs);
+          hp2:=taicpu.op_reg_reg_reg_reg(op,taicpu(hp1).oper[0]^.reg,
+            taicpu(p).oper[1]^.reg,taicpu(p).oper[2]^.reg,addend);
+          taicpu(hp2).fileinfo:=taicpu(hp1).fileinfo;
+          asml.insertbefore(hp2,hp1);
+          asml.remove(hp1);
+          hp1.free;
+          DebugMsg(SPeepholeOptimization + 'MulAdd2Madd done', p);
+          RemoveCurrentP(p);
+          Result:=true;
+        end;
     end;
 
 
@@ -1985,9 +2064,10 @@ Implementation
             A_SBC,
             A_BIC,
             A_EOR,
-            A_ORR,
-            A_MUL:
+            A_ORR:
               Result:=OptPass1Data(p);
+            A_MUL:
+              Result:=OptPass1MUL(p);
             A_UXTB:
               Result:=OptPass1UXTB(p);
             A_UXTH:
@@ -2062,6 +2142,187 @@ Implementation
     end;
 
 
+  { change
+
+      bl     abc
+      ldp    x19,x20,[sp]
+      ldp    x29,x30,[sp, #16]
+      add    sp,sp,#32
+      ret
+
+    to
+
+      ldp    x19,x20,[sp]
+      ldp    x29,x30,[sp, #16]
+      add    sp,sp,#32
+      b      abc
+
+    The exit code may also be reached by a jump. This is only possible if nothing
+    in the stack frame is needed any more, so there must not be anything but
+    saved registers }
+  function TCpuAsmOptimizer.PostPeepholeOptCall(var p: tai): Boolean;
+
+    function IsStackRef(const op: toper): boolean;
+      begin
+        result:=(op.typ=top_ref) and
+          (op.ref^.base=NR_SP) and
+          (op.ref^.index=NR_NO) and
+          not assigned(op.ref^.symbol);
+      end;
+
+    { does anything in the routine use the frame pointer or the address of
+      something in the stack frame? }
+    function FrameIsUsed: boolean;
+      var
+        hp: tai;
+        i: longint;
+      begin
+        result:=true;
+        hp:=tai(asml.first);
+        while assigned(hp) do
+          begin
+            if hp.typ=ait_instruction then
+              case taicpu(hp).opcode of
+                A_STP,A_LDP:
+                  if RegInInstruction(NR_SP,hp) then
+                    begin
+                      { x29 and x30 are only saved and restored together }
+                      if not IsStackRef(taicpu(hp).oper[2]^) then
+                        exit;
+                    end
+                  else if RegInInstruction(NR_FP,hp) then
+                    exit;
+                A_STR,A_LDR:
+                  if RegInInstruction(NR_FP,hp) or
+                    (RegInInstruction(NR_SP,hp) and
+                     not IsStackRef(taicpu(hp).oper[1]^)) then
+                    exit;
+                A_ADD,A_SUB,A_MOV:
+                  if RegInInstruction(NR_SP,hp) or RegInInstruction(NR_FP,hp) then
+                    begin
+                      if (taicpu(hp).oper[0]^.typ<>top_reg) or
+                        ((taicpu(hp).oper[0]^.reg<>NR_SP) and
+                         (taicpu(hp).oper[0]^.reg<>NR_FP)) then
+                        exit;
+                      for i:=1 to taicpu(hp).ops-1 do
+                        if (taicpu(hp).oper[i]^.typ=top_reg) and
+                          (taicpu(hp).oper[i]^.reg<>NR_SP) then
+                          exit;
+                    end;
+                else
+                  if RegInInstruction(NR_SP,hp) or RegInInstruction(NR_FP,hp) then
+                    exit;
+              end;
+            hp:=tai(hp.next);
+          end;
+        result:=false;
+      end;
+
+    const
+      maxexit = 14;
+    var
+      hp, target: tai;
+      exitcode: array[1..maxexit] of tai;
+      count, i: longint;
+      framerestored: boolean;
+    begin
+      Result:=false;
+      if not(cs_opt_level2 in current_settings.optimizerswitches) or
+        (cs_opt_size in current_settings.optimizerswitches) or
+        (target_info.system=system_aarch64_win64) or
+        not assigned(current_procinfo) or
+        (current_procinfo.final_localsize<>0) or
+        (current_procinfo.maxpushedparasize<>0) or
+        current_procinfo.has_nestedprocs or
+        (current_procinfo.procdef.proctypeoption=potype_exceptfilter) or
+        (current_procinfo.flags*[pi_has_assembler_block,pi_is_assembler,pi_has_unwind_info,
+          pi_uses_exceptions,pi_has_implicit_finally,pi_needs_implicit_finally]<>[]) then
+        exit;
+      if (taicpu(p).opcode=A_BLR) and
+        ((taicpu(p).oper[0]^.typ<>top_reg) or
+         (getsupreg(taicpu(p).oper[0]^.reg)>RS_X17)) then
+        exit;
+      if (taicpu(p).opcode=A_BL) and
+        (taicpu(p).oper[0]^.typ<>top_ref) then
+        exit;
+
+      { find the exit code }
+      count:=0;
+      framerestored:=false;
+      hp:=p;
+      repeat
+        hp:=tai(hp.next);
+        if not assigned(hp) then
+          exit;
+        if hp.typ<>ait_instruction then
+          begin
+            if not(hp.typ in SkipInstr+[ait_label,ait_marker]) or
+              ((hp.typ=ait_marker) and
+               (tai_marker(hp).kind in [mark_AsmBlockStart,mark_AsmBlockEnd])) then
+              exit;
+            continue;
+          end;
+        case taicpu(hp).opcode of
+          A_B:
+            begin
+              if (count<>0) or
+                (taicpu(hp).condition<>C_None) or
+                not IsJumpToLabel(taicpu(hp)) then
+                exit;
+              target:=getlabelwithsym(tasmlabel(JumpTargetOp(taicpu(hp))^.ref^.symbol));
+              if not assigned(target) then
+                exit;
+              hp:=target;
+              { protect against endless loops }
+              inc(count);
+              exitcode[count]:=nil;
+              continue;
+            end;
+          A_LDP:
+            begin
+              if not IsStackRef(taicpu(hp).oper[2]^) then
+                exit;
+              if taicpu(hp).oper[0]^.reg=NR_FP then
+                framerestored:=true;
+            end;
+          A_LDR:
+            if not IsStackRef(taicpu(hp).oper[1]^) then
+              exit;
+          A_ADD:
+            if (taicpu(hp).oper[0]^.typ<>top_reg) or
+              (taicpu(hp).oper[0]^.reg<>NR_SP) then
+              exit;
+          A_RET:
+            begin
+              if (taicpu(hp).ops<>0) or not framerestored then
+                exit;
+              break;
+            end;
+          else
+            exit;
+        end;
+        if count=maxexit then
+          exit;
+        inc(count);
+        exitcode[count]:=hp;
+      until false;
+
+      if FrameIsUsed then
+        exit;
+
+      for i:=1 to count do
+        if assigned(exitcode[i]) then
+          asml.insertbefore(tai(exitcode[i].getcopy),p);
+      if taicpu(p).opcode=A_BL then
+        taicpu(p).opcode:=A_B
+      else
+        taicpu(p).opcode:=A_BR;
+      DebugMsg(SPeepholeOptimization + 'Call2Jump done', p);
+      RemoveDeadCodeAfterJump(p);
+      Result:=true;
+    end;
+
+
   function TCpuAsmOptimizer.PostPeepHoleOptsCpu(var p: tai): boolean;
     begin
       result := false;
@@ -2074,6 +2335,9 @@ Implementation
               Result:=PostPeepholeOptAND(p);
             A_TST:
               Result:=PostPeepholeOptTST(p);
+            A_BL,
+            A_BLR:
+              Result:=PostPeepholeOptCall(p);
             else
               ;
           end;
