@@ -185,7 +185,7 @@ unit optvect;
   implementation
 
     uses
-      cutils,cclasses,compinnr,
+      cutils,compinnr,
       globtype,globals,constexp,verbose,
       cgbase,
       symconst,symtype,symdef,symsym,

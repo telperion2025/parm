@@ -35,8 +35,8 @@ interface
         list : TAsmList;
         params : array of tnode;
         pointers : array of tregister;
-        { iterations that are left, and the ones to do altogether }
-        counter,total,start : tregister;
+        { number of iterations, and first value of the counter }
+        counter,start : tregister;
         { assigned registers of the current loop }
         regs : tvecregs;
         lanes : longint;
@@ -68,10 +68,9 @@ implementation
 
     uses
       cutils,verbose,globals,globtype,
-      aasmbase,aasmtai,aasmcpu,cpuinfo,
-      symtype,symdef,defutil,
+      aasmbase,aasmtai,aasmcpu,
+      symtype,
       cgutils,cgobj,hlcgobj,
-      cgcpu,
       ncal,pass_2;
 
     function physical(nr : longint) : tsuperregister;
@@ -722,7 +721,7 @@ implementation
     { does all rounds of n iterations; afterwards counter has the number of iterations that are left }
     procedure taarch64vecloopnode.vectorloop(n : longint);
       var
-        rounds,step : tregister;
+        rounds : tregister;
         lloop,lend : tasmlabel;
         i,v,j : longint;
       begin
