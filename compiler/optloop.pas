@@ -203,11 +203,16 @@ unit optloop;
                 { no aliasing? }
                 result:=(([nf_write,nf_modify]*expr.flags)=[]) and not(tabstractvarsym(tloadnode(expr).symtableentry).addr_taken) and
                 { no definition in the loop? }
-                  not(expr.optinfo^.index in tfornode(loop).t2.optinfo^.defsum);
+                  not(expr.optinfo^.index in tfornode(loop).t2.optinfo^.defsum) and
+                  not might_change_indirectly(expr,tfornode(loop).t2);
             end;
           vecn:
             begin
-              result:=((tvecnode(expr).left.nodetype=loadn) or is_loop_invariant(loop,tvecnode(expr).left)) and
+              { the elements of dynamic arrays and what pointers point to might be changed
+                by somebody else }
+              result:=(tvecnode(expr).left.resultdef.typ=arraydef) and
+                not(is_special_array(tvecnode(expr).left.resultdef)) and
+                is_loop_invariant(loop,tvecnode(expr).left) and
                 is_loop_invariant(loop,tvecnode(expr).right);
             end;
           typeconvn:

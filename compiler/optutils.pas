@@ -61,13 +61,21 @@ unit optutils;
     { returns true, if n is a valid node and has life info }
     function has_life_info(n : tnode) : boolean;
 
+    { returns true, if a call or a store through a pointer or a reference in code might
+      change the value of the variable or temp. v is a reference to }
+    function might_change_indirectly(v,code : tnode) : boolean;
+
   implementation
 
     uses
       cutils,cdynset,
       verbose,
       optbase,
-      ncal,nbas,nflw,nutils,nset,ncon;
+      compinnr,
+      symconst,symdef,symsym,
+      defutil,defcmp,
+      paramgr,procinfo,
+      ncal,nbas,ncnv,nflw,ninl,nld,nmem,nutils,nset,ncon;
 
     function TIndexedNodeSet.Add(node : tnode) : boolean;
       var
@@ -516,5 +524,110 @@ unit optutils;
           not n.optinfo^.life.IsEmpty;
       end;
 
-end.
 
+    { checks for everything that might change a variable without mentioning it }
+    function checkindirectwrite(var n:tnode; arg: pointer): foreachnoderesult;
+
+      function indirect(p : tnode) : boolean;
+        begin
+          repeat
+            case p.nodetype of
+              typeconvn:
+                begin
+                  if ttypeconvnode(p).convtype=tc_pointer_2_array then
+                    exit(true);
+                  p:=ttypeconvnode(p).left;
+                end;
+              vecn:
+                begin
+                  if tvecnode(p).left.resultdef.typ=pointerdef then
+                    exit(true);
+                  { the elements are in no variable }
+                  if is_dynamic_array(tvecnode(p).left.resultdef) then
+                    exit(false);
+                  p:=tvecnode(p).left;
+                end;
+              subscriptn:
+                begin
+                  if is_implicit_pointer_object_type(tsubscriptnode(p).left.resultdef) then
+                    exit(false);
+                  p:=tsubscriptnode(p).left;
+                end;
+              loadn:
+                exit((tloadnode(p).left<>nil) or
+                  not(tloadnode(p).symtableentry.typ in [localvarsym,staticvarsym,paravarsym]) or
+                  ((tloadnode(p).symtableentry.typ=paravarsym) and
+                   (tparavarsym(tloadnode(p).symtableentry).varspez<>vs_value)));
+              temprefn:
+                exit(ti_reference in ttemprefnode(p).tempflags);
+              else
+                exit(true);
+            end;
+          until false;
+        end;
+
+      var
+        p : tnode;
+      begin
+        result:=fen_false;
+        case n.nodetype of
+          calln,asmn:
+            result:=fen_norecurse_true;
+          inlinen:
+            if tinlinenode(n).inlinenumber in [in_inc_x,in_dec_x,in_include_x_y,in_exclude_x_y,
+              in_and_assign_x_y,in_or_assign_x_y,in_xor_assign_x_y,in_sar_assign_x_y,
+              in_shl_assign_x_y,in_shr_assign_x_y,in_rol_assign_x_y,in_ror_assign_x_y,
+              in_neg_assign_x,in_not_assign_x] then
+              begin
+                { which one is changed depends on the intrinsic }
+                p:=tinlinenode(n).left;
+                while assigned(p) and (p.nodetype=callparan) do
+                  begin
+                    if not is_constnode(tcallparanode(p).left) and indirect(tcallparanode(p).left) then
+                      exit(fen_norecurse_true);
+                    p:=tcallparanode(p).right;
+                  end;
+                if assigned(p) and indirect(p) then
+                  result:=fen_norecurse_true;
+              end;
+          assignn:
+            if indirect(tassignmentnode(n).left) then
+              result:=fen_norecurse_true;
+          derefn,vecn,subscriptn,loadn:
+            if (n.flags*[nf_write,nf_modify]<>[]) and indirect(n) then
+              result:=fen_norecurse_true;
+          else
+            ;
+        end;
+      end;
+
+
+    function might_change_indirectly(v,code : tnode) : boolean;
+      var
+        sym : tabstractvarsym;
+      begin
+        case v.nodetype of
+          temprefn:
+            result:=ti_addr_taken in ttemprefnode(v).tempflags;
+          loadn:
+            begin
+              sym:=tabstractvarsym(tloadnode(v).symtableentry);
+              case sym.typ of
+                localvarsym:
+                  result:=sym.addr_taken or sym.different_scope;
+                paravarsym:
+                  result:=sym.addr_taken or sym.different_scope or
+                    not(sym.varspez in [vs_value,vs_const]) or
+                    paramanager.push_addr_param(sym.varspez,sym.vardef,current_procinfo.procdef.proccalloption);
+                else
+                  { other procedures can access it and take its address }
+                  result:=true;
+              end;
+            end;
+          else
+            result:=true;
+        end;
+        result:=result and assigned(code) and foreachnodestatic(pm_postprocess,code,@checkindirectwrite,nil);
+      end;
+
+end.
