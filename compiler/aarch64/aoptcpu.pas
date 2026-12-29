@@ -974,6 +974,8 @@ Implementation
         MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[1]^) and
         MatchOperand(taicpu(p).oper[1]^, taicpu(hp1).oper[0]^) do
         begin
+          { reg1 might have been released and allocated again, but now it keeps its value }
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
           asml.Remove(hp1);
           hp1.free;
           DebugMsg(SPeepholeOptimization + 'FMovFMov2FMov 1 done', p);
@@ -1016,6 +1018,24 @@ Implementation
             with the next instruction after p }
 
           result:=RemoveCurrentP(p);
+        end;
+
+      { change
+          fmov reg1,reg0
+          fmov reg2,reg1
+          dealloc reg1
+          into
+          fmov reg2,reg0
+      }
+      if not Result and
+        MatchOpType(taicpu(p),top_reg,top_reg) and
+        (getregtype(taicpu(p).oper[0]^.reg)=R_MMREGISTER) and
+        (getregtype(taicpu(p).oper[1]^.reg)=R_MMREGISTER) and
+        GetNextInstructionUsingReg(p,hp1,taicpu(p).oper[0]^.reg) and
+        RemoveSuperfluousFMov(p,hp1,'FMovFMov2FMov 3') then
+        begin
+          Result:=true;
+          exit;
         end;
 
       { not enabled as apparently not happening
@@ -2001,6 +2021,11 @@ Implementation
             A_FCVT,
             A_FABS:
               Result:=OptPass1FData(p);
+            A_FADDP,
+            A_DUP:
+              { only with a single number as result }
+              if getsubreg(taicpu(p).oper[0]^.reg)=R_SUBMMD then
+                Result:=OptPass1FData(p);
             A_FMOV:
               Result:=OptPass1FMov(p);
             else

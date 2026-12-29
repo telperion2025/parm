@@ -135,6 +135,7 @@ type
      in_prefetch_var     = 109,
      in_const_eh_return_data_regno = 110,
      in_vectorloop_x     = 111, { only created by the optimizer, see optvect }
+     in_pair_x           = 112, { the same, see optpair }
 
 { FPU functions }
      in_trunc_real       = 120,

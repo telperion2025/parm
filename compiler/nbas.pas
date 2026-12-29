@@ -1562,7 +1562,8 @@ implementation
           enabled a certain type to be stored in a register while the current settings do not support this, so correct this here
           if needed
         }
-        if not(tstoreddef(tempinfo^.typedef).is_fpuregable) and not(tstoreddef(tempinfo^.typedef).is_intregable) and (ti_may_be_in_reg in tempflags) then
+        if not(tstoreddef(tempinfo^.typedef).is_fpuregable) and not(tstoreddef(tempinfo^.typedef).is_intregable) and
+           not is_vector(tempinfo^.typedef) and (ti_may_be_in_reg in tempflags) then
           excludetempflag(ti_may_be_in_reg);
       end;
 

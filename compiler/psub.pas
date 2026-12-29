@@ -169,7 +169,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,
+       optloop,optscalar,optvect,optpair,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1291,6 +1291,12 @@ implementation
 
            if (cs_opt_vectorize in current_settings.optimizerswitches) and
              VectorizeLoops(code,@give_life_warnings) then
+             begin
+               dfabuilder.redodfainfo(code);
+               RedoDFA:=false;
+             end;
+
+           if CombinePairsInLoops(code,@give_life_warnings) then
              begin
                dfabuilder.redodfainfo(code);
                RedoDFA:=false;

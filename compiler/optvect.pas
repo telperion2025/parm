@@ -178,6 +178,13 @@ unit optvect;
     type
       tbeforevectorize = procedure of object;
 
+    { the variable n denotes, without the type conversions result and the name of the function consist of }
+    function variableof(n : tnode) : tnode;
+    { n1 and n2 calculate the same if nothing is changed in between; type conversions may differ in details }
+    function sameexpr(n1,n2 : tnode) : boolean;
+    { n is a variable or temp that only this procedure accesses, and only directly }
+    function isprivatevar(n : tnode) : boolean;
+
     { vectorises the innermost loops of node, returns true if something has been changed;
       beforechange is called before the first change }
     function VectorizeLoops(var node : tnode;beforechange : tbeforevectorize) : boolean;

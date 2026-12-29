@@ -398,6 +398,18 @@ implementation
     procedure location_allocate_register(list: TAsmList;out l: tlocation;def: tdef;constant: boolean);
       begin
         l.size:=def_cgsize(def);
+{$ifdef aarch64}
+        if is_vector(def) then
+          begin
+            { only used for temps of 16 bytes, see optpair }
+            if constant then
+              location_reset(l,LOC_CMMREGISTER,OS_M128)
+            else
+              location_reset(l,LOC_MMREGISTER,OS_M128);
+            l.register:=cg.getmmregister(list,OS_M128);
+          end
+        else
+{$endif aarch64}
         if (def.typ=floatdef) and
            not(cs_fp_emulation in current_settings.moduleswitches) then
           begin
