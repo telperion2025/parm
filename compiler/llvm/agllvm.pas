@@ -627,8 +627,6 @@ implementation
               owner.writer.AsmWrite(' (')
             else
               owner.writer.AsmWrite(' ');
-            if taillvm(hp).inbounds then
-              owner.writer.AsmWrite('inbounds ');
             tmpstr:=llvmencodetypename(taillvm(hp).spilling_get_reg_type(0),op=la_getelementptr);
             owner.writer.AsmWrite(tmpstr);
             owner.writer.AsmWrite(',');

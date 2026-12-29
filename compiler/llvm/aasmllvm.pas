@@ -42,9 +42,6 @@ interface
        var
         llvmopcode: tllvmop;
         metadata: tai;
-        { for la_getelementptr: the base address and the result are both inside
-          (or one past the end of) the same variable or memory block }
-        inbounds: boolean;
 
         constructor create_llvm(op: tllvmop);
         destructor Destroy; override;
