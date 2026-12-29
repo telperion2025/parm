@@ -75,6 +75,7 @@ Interface
         function FlagsUsedAfterJump(jump: tai): boolean;
         function MergeCompareAndJump(jump: tai): boolean;
         function PostPeepholeOptLDR(var p: tai): boolean;
+        function PostPeepholeOptUBFIZ(var p: tai): boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
         function PostPeepholeOptTST(var p: tai): Boolean;
         function PostPeepholeOptCall(var p: tai): Boolean;
@@ -2011,6 +2012,67 @@ Implementation
     end;
 
 
+  { ubfiz x1,x0,#0,#32 only clears the upper 32 bits. This is the last pass, so
+    that nothing takes the move for one that copies 32 of 32 bits any more }
+  function TCpuAsmOptimizer.PostPeepholeOptUBFIZ(var p: tai): boolean;
+    var
+      hp1: tai;
+      dst: TRegister;
+      count, i: longint;
+      used: boolean;
+    begin
+      Result:=false;
+      if (taicpu(p).ops<>4) or
+        (taicpu(p).oper[1]^.typ<>top_reg) or
+        (taicpu(p).oper[2]^.typ<>top_const) or
+        (taicpu(p).oper[2]^.val<>0) or
+        (taicpu(p).oper[3]^.typ<>top_const) or
+        (taicpu(p).oper[3]^.val<>32) then
+        exit;
+      dst:=taicpu(p).oper[0]^.reg;
+      if getsupreg(dst)<>getsupreg(taicpu(p).oper[1]^.reg) then
+        begin
+          DebugMsg(SPeepholeOptimization+'Ubfiz2Mov done',p);
+          taicpu(p).opcode:=A_MOV;
+          setsubreg(taicpu(p).oper[0]^.reg,R_SUBD);
+          setsubreg(taicpu(p).oper[1]^.reg,R_SUBD);
+          taicpu(p).ops:=2;
+          exit;
+        end;
+      { not needed if only the lower 32 bits are used afterwards }
+      hp1:=p;
+      for count:=1 to 12 do
+        begin
+          if not GetNextInstruction(hp1,hp1) or
+            (hp1.typ<>ait_instruction) or
+            is_calljmp(taicpu(hp1).opcode) then
+            exit;
+          used:=RegInInstruction(dst,hp1);
+          if used then
+            for i:=0 to taicpu(hp1).ops-1 do
+              case taicpu(hp1).oper[i]^.typ of
+                top_reg:
+                  if (getregtype(taicpu(hp1).oper[i]^.reg)=R_INTREGISTER) and
+                    (getsupreg(taicpu(hp1).oper[i]^.reg)=getsupreg(dst)) and
+                    (getsubreg(taicpu(hp1).oper[i]^.reg)<>R_SUBD) then
+                    exit;
+                top_const,
+                top_conditioncode,
+                top_shifterop:
+                  ;
+                else
+                  exit;
+              end;
+          if RegEndOfLife(dst,taicpu(hp1)) then
+            begin
+              DebugMsg(SPeepholeOptimization+'Upper bits are not used (Ubfiz2Nop)',p);
+              Result:=RemoveCurrentP(p);
+              exit;
+            end;
+        end;
+    end;
+
+
   function TCpuAsmOptimizer.PostPeepholeOptAND(var p: tai): Boolean;
     var
       hp1, hp2: tai;
@@ -2508,6 +2570,54 @@ Implementation
         result:=false;
       end;
 
+    { if the last call has become a jump and nothing is stored in the stack frame
+      except for the frame pointer and the return address, no frame is needed }
+    procedure RemoveUnusedFrame;
+      var
+        hp, next: tai;
+        pass: longint;
+      begin
+        for pass:=1 to 2 do
+          begin
+            hp:=tai(asml.first);
+            while assigned(hp) do
+              begin
+                next:=tai(hp.next);
+                if hp.typ=ait_instruction then
+                  begin
+                    if (taicpu(hp).opcode in [A_STP,A_LDP]) and
+                      (taicpu(hp).oper[0]^.reg=NR_FP) and
+                      (taicpu(hp).oper[1]^.reg=NR_LR) and
+                      IsStackRef(taicpu(hp).oper[2]^) and
+                      (((taicpu(hp).opcode=A_STP) and
+                        (taicpu(hp).oper[2]^.ref^.addressmode=AM_PREINDEXED) and
+                        (taicpu(hp).oper[2]^.ref^.offset=-16)) or
+                       ((taicpu(hp).opcode=A_LDP) and
+                        (taicpu(hp).oper[2]^.ref^.addressmode=AM_POSTINDEXED) and
+                        (taicpu(hp).oper[2]^.ref^.offset=16))) then
+                      begin
+                        if pass=2 then
+                          RemoveInstruction(hp);
+                      end
+                    else if (taicpu(hp).opcode=A_MOV) and
+                      (taicpu(hp).ops=2) and
+                      MatchOperand(taicpu(hp).oper[0]^,NR_FP) and
+                      MatchOperand(taicpu(hp).oper[1]^,NR_SP) then
+                      begin
+                        if pass=2 then
+                          RemoveInstruction(hp);
+                      end
+                    else if (taicpu(hp).opcode in [A_BL,A_BLR]) or
+                      RegInInstruction(NR_SP,hp) or
+                      RegInInstruction(NR_FP,hp) or
+                      RegInInstruction(NR_LR,hp) then
+                      exit;
+                  end;
+                hp:=next;
+              end;
+          end;
+      end;
+
     const
       maxexit = 14;
     var
@@ -2611,6 +2721,7 @@ Implementation
         taicpu(p).opcode:=A_BR;
       DebugMsg(SPeepholeOptimization + 'Call2Jump done', p);
       RemoveDeadCodeAfterJump(p);
+      RemoveUnusedFrame;
       Result:=true;
     end;
 
@@ -2624,6 +2735,9 @@ Implementation
             A_LDR,
             A_LDUR:
               Result:=PostPeepholeOptLDR(p);
+            A_UBFIZ,
+            A_UBFX:
+              Result:=PostPeepholeOptUBFIZ(p);
             A_CMP:
               Result:=PostPeepholeOptCMP(p);
             A_AND:
