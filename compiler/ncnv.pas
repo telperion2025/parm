@@ -3616,6 +3616,31 @@ implementation
         end;
 
 
+      { n is accepted by wasoriginallysmallerint }
+      function isunsignedvalue(n: tnode): boolean;
+        begin
+          if n.nodetype=ordconstn then
+            result:=tordconstnode(n).value>=0
+          else if (n.nodetype=typeconvn) and
+             not(torddef(n.resultdef).ordtype in validints) then
+            result:=not is_signed(ttypeconvnode(n).left.resultdef)
+          else
+            result:=not is_signed(n.resultdef);
+        end;
+
+
+      { size of the type that is used for the calculation }
+      function bitsofvalidints: longint;
+        begin
+          if s32bit in validints then
+            result:=32
+          else if s16bit in validints then
+            result:=16
+          else
+            result:=8;
+        end;
+
+
       function docheckremoveinttypeconvs(n: tnode): boolean;
         begin
           if wasoriginallysmallerint(n) then
@@ -3637,8 +3662,15 @@ implementation
               end;
             shrn:
               begin
+                { the shift moves the upper bits of the bigger type into the
+                  result. They are only known to be zero if the value was
+                  extended from an unsigned type, and a smaller type cannot be
+                  shifted by more than its size }
                 result:=wasoriginallysmallerint(tbinarynode(n).left) and
-                  docheckremoveinttypeconvs(tbinarynode(n).right);
+                  isunsignedvalue(tbinarynode(n).left) and
+                  (tbinarynode(n).right.nodetype=ordconstn) and
+                  (tordconstnode(tbinarynode(n).right).value>=0) and
+                  (tordconstnode(tbinarynode(n).right).value<bitsofvalidints);
               end;
             notn:
               result:=docheckremoveinttypeconvs(tunarynode(n).left);

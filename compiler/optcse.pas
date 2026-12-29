@@ -360,6 +360,12 @@ unit optcse;
               that a certain node stays a setelementn, this does not hurt either because
               setelementn nodes itself generate no real code (except moving data into register) }
             not(n.nodetype in [temprefn,callparan,setelementn]) and
+            { the address of the elements of an array or a string is already in a
+              temp (see optloopinv), a second one could only be in memory }
+            not((n.nodetype=typeconvn) and
+                (ttypeconvnode(n).left.nodetype=temprefn) and
+                is_managed_type(n.resultdef) and
+                (ttypeconvnode(n).left.resultdef.typ=pointerdef)) and
 
             { node worth to add?
 

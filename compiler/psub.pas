@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,
+       optloop,optscalar,optvect,optpair,optregvar,optloopinv,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1219,6 +1219,13 @@ implementation
               UserCode:=GetUserCode();
               if i in UserCode.optinfo^.life then
                 begin
+{$ifndef llvm}
+                  { the address of the variable was needed before inlining. It may be both
+                    written and read inside one expression then, and the life information
+                    doesn't know the order }
+                  if IsChangedVariable(tnode(dfabuilder.nodemap[i]),restorevars) then
+                    continue;
+{$endif llvm}
                   { do not warn for certain parameters: }
                   if not((tnode(dfabuilder.nodemap[i]).nodetype=loadn) and (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ=paravarsym) and
                     { do not warn about parameters passed by var }
@@ -1246,12 +1253,13 @@ implementation
       begin
        RedoDFA:=false;
        lifewarnings_done:=false;
+       { inlining is a heuristics, so we do this very early }
+       do_optinline(code,updated);
+
 {$ifndef llvm}
        if cs_opt_scalarreplace in current_settings.optimizerswitches then
          KeepVariablesInRegisters(code,restorevars);
 {$endif llvm}
-       { inlining is a heuristics, so we do this very early }
-       do_optinline(code,updated);
 
        { do this before adding the entry code else the tail recursion recognition won't work,
          if this causes troubles, it must be if'ed
@@ -1359,6 +1367,11 @@ implementation
          (procdef.proctypeoption in [potype_operator,potype_procedure,potype_function]) and
          (code.nodetype=blockn) and (tblocknode(code).statements=nil) then
          procdef.isempty:=true;
+
+{$ifndef llvm}
+       if cs_opt_scalarreplace in current_settings.optimizerswitches then
+         RedoDFA:=MoveOutOfLoops(code) or RedoDFA;
+{$endif llvm}
 
        if cs_opt_nodecse in current_settings.optimizerswitches then
          do_optcse(code,RedoDFA);

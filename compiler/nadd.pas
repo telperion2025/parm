@@ -555,6 +555,40 @@ const
         end;
 
 
+      { calculates the value of the node if it does not fit into 64 bit }
+      function wraps_around(const lv,rv : tconstexprint;out v : tconstexprint) : boolean;
+        var
+          q : qword;
+        begin
+          v:=0;
+          case nodetype of
+            addn:
+              result:=(lv+rv).overflow;
+            subn:
+              result:=(lv-rv).overflow;
+            muln:
+              result:=(lv*rv).overflow;
+            else
+              result:=false;
+          end;
+          if not result then
+            exit;
+{$push}{$q-}{$r-}
+          case nodetype of
+            addn:
+              q:=lv.uvalue+rv.uvalue;
+            subn:
+              q:=lv.uvalue-rv.uvalue;
+            else
+              q:=lv.uvalue*rv.uvalue;
+          end;
+          if is_signed(resultdef) then
+            v:=int64(q)
+          else
+            v:=q;
+{$pop}
+        end;
+
       function GetCopyAndTypeCheck: tnode;
         begin
           result:=getcopy;
@@ -826,6 +860,19 @@ const
              else if (nf_is_currency in right.flags) and
                not (nf_is_currency in left.flags) then
                lv:=lv*10000;
+
+             { the values have only become known during the optimization, so
+               this is a calculation at run time, which wraps around }
+             if forinline and
+                (nodetype in [addn,subn,muln]) and
+                is_integer(ld) and is_integer(rd) and is_integer(resultdef) and
+                wraps_around(lv,rv,v) then
+               begin
+                 { the program has to report the error }
+                 if not(cs_check_overflow in localswitches) then
+                   result:=cordconstnode.create(v,resultdef,false);
+                 exit;
+               end;
 
              { type checking already took care of multiplying      }
              { integer constants with pointeddef.size if necessary }
