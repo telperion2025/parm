@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,optloopinv,
+       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optassoc,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1321,7 +1321,7 @@ implementation
                for loops with more than one entry }
              and not(pi_has_label in flags) then
              begin
-               RedoDFA:=OptimizeInductionVariables(code);
+               RedoDFA:=OptimizeInductionVariables(code,@give_life_warnings);
              end;
 
            if RedoDFA then
@@ -1378,6 +1378,13 @@ implementation
 
        if cs_opt_use_load_modify_store in current_settings.optimizerswitches then
          do_optloadmodifystore(code,RedoDFA);
+
+{$ifdef aarch64}
+{$ifndef llvm}
+       if cs_opt_level3 in current_settings.optimizerswitches then
+         ReorderAdditions(code);
+{$endif llvm}
+{$endif aarch64}
 
        if (cs_opt_consts in current_settings.optimizerswitches) and
           { non-local gotos can cause an fpc_setjmp call to be generated before

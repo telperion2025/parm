@@ -1221,7 +1221,7 @@ Implementation
               {
                 change
                 sxtb reg2,reg1
-                and reg3,reg2,#0x*FF
+                and reg3,reg2,#0xFF
                 dealloc reg2
                 to
                 uxtb reg3,reg1
@@ -1229,7 +1229,8 @@ Implementation
               else if MatchInstruction(hp1, A_AND, [C_None], [PF_None]) and
                 (taicpu(hp1).ops=3) and
                 (taicpu(hp1).oper[2]^.typ=top_const) and
-                ((taicpu(hp1).oper[2]^.val and $FF)=$FF) and
+                { the other bits may be set by the sign extension }
+                (taicpu(hp1).oper[2]^.val=$FF) and
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }
@@ -1353,7 +1354,8 @@ Implementation
                 MatchInstruction(hp1, A_AND, [C_None], [PF_None]) and
                 (taicpu(hp1).ops=3) and
                 (taicpu(hp1).oper[2]^.typ=top_const) and
-                ((taicpu(hp1).oper[2]^.val and $FFFF)=$FFFF) and
+                { the other bits may be set by the sign extension }
+                (taicpu(hp1).oper[2]^.val=$FFFF) and
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
                 { reg1 might not be modified in between }

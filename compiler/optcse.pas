@@ -70,9 +70,34 @@ unit optcse;
         setelementn,{arrayconstructorn,arrayconstructorrangen,}
         isn,asn,starstarn,nothingn,temprefn,loadparentfpn {,callparan},assignn,addrn];
 
-    function searchsubdomain(var n:tnode; arg: pointer) : foreachnoderesult;
+    function searchsubdomain(var n:tnode; arg: pointer) : foreachnoderesult;forward;
+
+    { searchsubdomain cannot take its own address }
+    function searchsubdomain2(var n:tnode; arg: pointer) : foreachnoderesult;
       begin
-        if (n.nodetype in cseinvariant) or
+        result:=searchsubdomain(n,arg);
+      end;
+
+
+    function searchsubdomain(var n:tnode; arg: pointer) : foreachnoderesult;
+      var
+        hp : tnode;
+      begin
+        if (n.nodetype=inlinen) and
+          (tinlinenode(n).inlinenumber in [in_ror_x,in_ror_x_y,in_rol_x,in_rol_x_y]) then
+          begin
+            { these may have two parameters, so do not look at the callpara nodes }
+            hp:=tinlinenode(n).left;
+            while assigned(hp) and (hp.nodetype=callparan) do
+              begin
+                foreachnodestatic(pm_postprocess,tcallparanode(hp).left,@searchsubdomain2,arg);
+                hp:=tcallparanode(hp).right;
+              end;
+            if assigned(hp) then
+              foreachnodestatic(pm_postprocess,hp,@searchsubdomain2,arg);
+            result:=fen_norecurse_true;
+          end
+        else if (n.nodetype in cseinvariant) or
           ((n.nodetype=inlinen) and
            (tinlinenode(n).inlinenumber in [in_length_x,in_assigned_x,in_sqr_real,in_sqrt_real,in_sin_real,in_cos_real,in_abs_long,
              in_abs_real,in_exp_real,in_ln_real,in_pi_real,in_popcnt_x,in_arctan_real,in_round_real,in_trunc_real,
@@ -366,6 +391,9 @@ unit optcse;
                 (ttypeconvnode(n).left.nodetype=temprefn) and
                 is_managed_type(n.resultdef) and
                 (ttypeconvnode(n).left.resultdef.typ=pointerdef)) and
+            { a temp that is only handled as another type }
+            not((n.nodetype=typeconvn) and
+                (actualtargetnode(@n)^.nodetype=temprefn)) and
 
             { node worth to add?
 

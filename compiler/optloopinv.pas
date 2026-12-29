@@ -35,7 +35,8 @@
     while t[i]<>x do
       inc(i);
 
-  The same is done with constants that cannot be part of an instruction.
+  The same is done with constants that cannot be part of an instruction, and with
+  the addresses of arrays in memory.
 }
 unit optloopinv;
 
@@ -57,7 +58,7 @@ unit optloopinv;
       symconst,symbase,symtype,symdef,symsym,
       defutil,
       paramgr,
-      nutils,nbas,nld,nmem,ncnv,ncal,ncon,ninl,nflw,
+      nutils,nbas,nld,nmem,nadd,ncnv,ncal,ncon,ninl,nflw,
       pass_1,
       procinfo;
 
@@ -81,6 +82,8 @@ unit optloopinv;
       tvalueinfo = record
         { variable that contains an address, or nil }
         sym: tabstractnormalvarsym;
+        { sym is an array, and its address is needed }
+        isarray: boolean;
         { constant if sym is nil }
         value: tconstexprint;
         def: tdef;
@@ -100,6 +103,7 @@ unit optloopinv;
         procedure init;
         function findvar(n: tnode): longint;
         function findconst(n: tnode): longint;
+        function findarray(n: tnode): longint;
         procedure useconst(n: tnode);
         procedure useregister(p: pointer);
         procedure checknode(n: tnode);
@@ -121,8 +125,9 @@ unit optloopinv;
 
 
     { can the operand of the operation op only be in a register, and does it take
-      more than one instruction to load it? }
-    function is_expensive_const(op: tnodetype; n: tnode): boolean;
+      more than one instruction to load it? opsize is the size of the operation,
+      the type of the constant might still be a larger one }
+    function is_expensive_const(op: tnodetype; n: tnode; opsize: asizeint): boolean;
 {$ifdef aarch64}
       var
         v: qword;
@@ -135,7 +140,8 @@ unit optloopinv;
 {$ifdef aarch64}
         if (n.nodetype<>ordconstn) or
            not is_integer(n.resultdef) or
-           not(n.resultdef.size in [4,8]) then
+           not(n.resultdef.size in [4,8]) or
+           (n.resultdef.size<>opsize) then
           exit;
         v:=qword(tordconstnode(n).value.svalue);
         bits:=n.resultdef.size*8;
@@ -183,6 +189,21 @@ unit optloopinv;
       end;
 
 
+    { size of an operation, or 0 if the operands have different sizes }
+    function operationsize(n: tbinarynode): asizeint;
+      var
+        other: tnode;
+      begin
+        if n.left.nodetype=ordconstn then
+          other:=n.right
+        else
+          other:=n.left;
+        result:=n.resultdef.size;
+        if other.resultdef.size<>result then
+          result:=0;
+      end;
+
+
     { ************************** tloopinfo ************************** }
 
     procedure tloopinfo.init;
@@ -204,7 +225,8 @@ unit optloopinv;
           exit;
         sym:=tabstractnormalvarsym(tloadnode(n).symtableentry);
         for result:=0 to valuecount-1 do
-          if values[result].sym=sym then
+          if (values[result].sym=sym) and
+             not values[result].isarray then
             exit;
         result:=-1;
         if not has_element_address(sym.vardef) or
@@ -249,6 +271,64 @@ unit optloopinv;
       end;
 
 
+    { is n an element of an array in memory whose address isn't part of the
+      instruction that accesses the element? }
+    function tloopinfo.findarray(n: tnode): longint;
+{$ifdef aarch64}
+      var
+        arr, index: tnode;
+        sym: tabstractvarsym;
+{$endif aarch64}
+      begin
+        result:=-1;
+{$ifdef aarch64}
+        arr:=tvecnode(n).left;
+        if (arr.nodetype<>loadn) or
+           (cs_check_range in n.localswitches) or
+           not is_normal_array(arr.resultdef) or
+           is_packed_array(arr.resultdef) or
+           not(tarraydef(arr.resultdef).elementdef.typ in [orddef,enumdef,floatdef,pointerdef]) or
+           not(tarraydef(arr.resultdef).elesize in [1,2,4,8]) or
+           (tarraydef(arr.resultdef).lowrange<-1000000) or
+           (tarraydef(arr.resultdef).lowrange>1000000) or
+           not(tloadnode(arr).symtableentry.typ in [staticvarsym,localvarsym]) or
+           assigned(tloadnode(arr).left) then
+          exit;
+        sym:=tabstractvarsym(tloadnode(arr).symtableentry);
+        if not(sym is tabstractnormalvarsym) or
+           (sym.varoptions*[vo_volatile,vo_is_thread_var,vo_is_weak_external]<>[]) or
+           sym.is_regvar(false) then
+          exit;
+        index:=tvecnode(n).right;
+        if is_constnode(index) then
+          exit;
+        if sym.typ=localvarsym then
+          begin
+            { adding an offset takes an instruction anyway }
+            while index.nodetype=typeconvn do
+              index:=ttypeconvnode(index).left;
+            if (index.nodetype in [addn,subn]) and
+               (is_constnode(tbinarynode(index).left) or is_constnode(tbinarynode(index).right)) then
+              exit;
+          end;
+        for result:=0 to valuecount-1 do
+          if (values[result].sym=sym) and
+             values[result].isarray and
+             (values[result].def=arr.resultdef) then
+            exit;
+        result:=-1;
+        if valuecount=maxvars then
+          exit;
+        result:=valuecount;
+        inc(valuecount);
+        fillchar(values[result],sizeof(values[result]),0);
+        values[result].sym:=tabstractnormalvarsym(sym);
+        values[result].def:=arr.resultdef;
+        values[result].isarray:=true;
+{$endif aarch64}
+      end;
+
+
     procedure tloopinfo.useconst(n: tnode);
       var
         i: longint;
@@ -280,6 +360,7 @@ unit optloopinv;
     procedure tloopinfo.checknode(n: tnode);
       var
         i: longint;
+        opsize: asizeint;
       begin
         case n.nodetype of
           asmn,
@@ -317,6 +398,12 @@ unit optloopinv;
                 i:=findvar(tvecnode(n).left);
                 if i>=0 then
                   inc(values[i].usable);
+              end
+            else
+              begin
+                i:=findarray(n);
+                if i>=0 then
+                  inc(values[i].usable);
               end;
           inlinen:
             if (tinlinenode(n).inlinenumber=in_length_x) and
@@ -331,18 +418,21 @@ unit optloopinv;
               begin
                 case tinlinenode(n).inlinenumber of
                   in_and_assign_x_y:
-                    if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left) then
+                    if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                       useconst(tcallparanode(tinlinenode(n).left).left);
                   else
-                    if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left) then
+                    if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                       useconst(tcallparanode(tinlinenode(n).left).left);
                 end;
               end;
           addn,subn,muln,andn,orn,xorn:
             begin
-              if is_expensive_const(n.nodetype,tbinarynode(n).left) then
+              opsize:=operationsize(tbinarynode(n));
+              if is_expensive_const(n.nodetype,tbinarynode(n).left,opsize) then
                 useconst(tbinarynode(n).left);
-              if is_expensive_const(n.nodetype,tbinarynode(n).right) then
+              if is_expensive_const(n.nodetype,tbinarynode(n).right,opsize) then
                 useconst(tbinarynode(n).right);
             end;
           else
@@ -376,11 +466,21 @@ unit optloopinv;
         { addresses are more important than constants }
         for i:=0 to valuecount-1 do
           if assigned(values[i].sym) and
+             not values[i].isarray and
              (values[i].usable>0) and
              (values[i].usable=values[i].total) then
             createtemp(values[i]);
+        { the address of a global variable takes two instructions }
+        for i:=0 to valuecount-1 do
+          if values[i].isarray and
+             (values[i].sym.typ=staticvarsym) then
+            createtemp(values[i]);
         for i:=0 to valuecount-1 do
           if not assigned(values[i].sym) then
+            createtemp(values[i]);
+        for i:=0 to valuecount-1 do
+          if values[i].isarray and
+             (values[i].sym.typ<>staticvarsym) then
             createtemp(values[i]);
         result:=count>0;
       end;
@@ -412,6 +512,9 @@ unit optloopinv;
         info: ploopinfo;
         hp: tnode;
         i: longint;
+        arrdef: tarraydef;
+        nflags: tnodeflags;
+        opsize: asizeint;
       begin
         result:=fen_false;
         info:=ploopinfo(arg);
@@ -431,24 +534,50 @@ unit optloopinv;
                     tvecnode(n).left:=hp;
                     do_firstpass(tvecnode(n).left);
                   end;
+              end
+            else
+              begin
+                i:=info^.findarray(n);
+                if (i>=0) and
+                   assigned(info^.values[i].temp) then
+                  begin
+                    { the temp contains the address of element 0 even if there
+                      is no such element }
+                    arrdef:=tarraydef(tvecnode(n).left.resultdef);
+                    if arrdef.lowrange<>0 then
+                      arrdef:=carraydef.getreusable(arrdef.elementdef,max(arrdef.highrange,0)+1);
+                    hp:=cderefnode.create(ctypeconvnode.create_internal(
+                      ctemprefnode.create(info^.values[i].temp),cpointerdef.getreusable(arrdef)));
+                    hp.fileinfo:=tvecnode(n).left.fileinfo;
+                    hp.flags:=hp.flags+tvecnode(n).left.flags*[nf_write,nf_modify];
+                    tvecnode(n).left.free;
+                    tvecnode(n).left:=hp;
+                    nflags:=n.flags*[nf_write,nf_modify];
+                    exclude(n.transientflags,tnf_pass1_done);
+                    do_firstpass(n);
+                    n.flags:=n.flags+nflags;
+                  end;
               end;
           inlinen:
             case tinlinenode(n).inlinenumber of
               in_and_assign_x_y:
-                if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left) then
+                if is_expensive_const(andn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                   info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
               in_or_assign_x_y,
               in_xor_assign_x_y:
-                if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left) then
+                if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left,
+                      tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                   info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
               else
                 ;
             end;
           addn,subn,muln,andn,orn,xorn:
             begin
-              if is_expensive_const(n.nodetype,tbinarynode(n).left) then
+              opsize:=operationsize(tbinarynode(n));
+              if is_expensive_const(n.nodetype,tbinarynode(n).left,opsize) then
                 info^.replaceconst(tbinarynode(n).left);
-              if is_expensive_const(n.nodetype,tbinarynode(n).right) then
+              if is_expensive_const(n.nodetype,tbinarynode(n).right,opsize) then
                 info^.replaceconst(tbinarynode(n).right);
             end;
           else
@@ -471,7 +600,14 @@ unit optloopinv;
           if assigned(values[i].temp) then
             begin
               addstatement(statements,values[i].temp);
-              if assigned(values[i].sym) then
+              if values[i].isarray then
+                value:=caddnode.create_internal(subn,
+                  ctypeconvnode.create_internal(
+                    caddrnode.create_internal(cloadnode.create(values[i].sym,values[i].sym.owner)),
+                    voidpointertype),
+                  cordconstnode.create(asizeint(tarraydef(values[i].def).lowrange)*
+                    tarraydef(values[i].def).elesize,sinttype,false))
+              else if assigned(values[i].sym) then
                 value:=ctypeconvnode.create_internal(
                   cloadnode.create(values[i].sym,values[i].sym.owner),voidpointertype)
               else
