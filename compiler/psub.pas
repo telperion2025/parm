@@ -1219,6 +1219,13 @@ implementation
               UserCode:=GetUserCode();
               if i in UserCode.optinfo^.life then
                 begin
+{$ifndef llvm}
+                  { the address of the variable was needed before inlining. It may be both
+                    written and read inside one expression then, and the life information
+                    doesn't know the order }
+                  if HadAddressTaken(tnode(dfabuilder.nodemap[i]),restorevars) then
+                    continue;
+{$endif llvm}
                   { do not warn for certain parameters: }
                   if not((tnode(dfabuilder.nodemap[i]).nodetype=loadn) and (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ=paravarsym) and
                     { do not warn about parameters passed by var }

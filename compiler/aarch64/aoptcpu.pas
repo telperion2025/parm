@@ -72,6 +72,7 @@ Interface
         function RemoveMovBySwappingRegs(var p: tai): Boolean;
 
         function PostPeepholeOptAND(var p: tai): Boolean;
+        function MergeCompareAndJump(jump: tai): boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
         function PostPeepholeOptTST(var p: tai): Boolean;
         function PostPeepholeOptCall(var p: tai): Boolean;
@@ -1874,11 +1875,116 @@ Implementation
     end;
 
 
+  { Two tests that decide together whether a jump is taken need only one jump,
+    which can be predicted better:
+
+        cmp   reg1,#0
+        b.eq  .L2
+        cmp   reg1,reg2
+        b.ne  .L1
+      .L2:
+
+    into
+
+        cmp   reg1,#0
+        ccmp  reg1,reg2,#4,ne
+        b.ne  .L1
+      .L2:
+
+    and the same if both jumps have the same target. ccmp sets the flags to the
+    given value if its condition is not met. jump is the first jump }
+  function TCpuAsmOptimizer.MergeCompareAndJump(jump: tai): boolean;
+    const
+      { flags for which the condition is true }
+      trueflags: array[C_EQ..C_LE] of byte =
+        { EQ NE HS LO MI PL VS VC HI LS GE LT GT LE }
+        (  4, 0, 2, 0, 8, 0, 1, 0, 2, 0, 0, 8, 0, 4);
+    var
+      cmp2, jump2, next: tai;
+      firsttarget, secondtarget: tasmlabel;
+      firstcond, secondcond, flagscond: tasmcond;
+    begin
+      Result:=false;
+      if not(cs_opt_level2 in current_settings.optimizerswitches) or
+        not MatchInstruction(jump,A_B,[PF_None]) or
+        not(taicpu(jump).condition in [C_EQ..C_LE]) or
+        not IsJumpToLabel(taicpu(jump)) or
+        not GetNextInstruction(jump,cmp2) or
+        not MatchInstruction(cmp2,[A_CMP,A_CMN],[C_None],[PF_None]) or
+        (taicpu(cmp2).ops<>2) or
+        (taicpu(cmp2).oper[0]^.typ<>top_reg) or
+        (getsupreg(taicpu(cmp2).oper[0]^.reg)>=RS_XZR) or
+        not(((taicpu(cmp2).oper[1]^.typ=top_const) and
+             (taicpu(cmp2).oper[1]^.val>=0) and
+             (taicpu(cmp2).oper[1]^.val<=31)) or
+            ((taicpu(cmp2).oper[1]^.typ=top_reg) and
+             (getsupreg(taicpu(cmp2).oper[1]^.reg)<RS_XZR) and
+             (getsubreg(taicpu(cmp2).oper[1]^.reg)=getsubreg(taicpu(cmp2).oper[0]^.reg)))) or
+        not GetNextInstruction(cmp2,jump2) or
+        not MatchInstruction(jump2,A_B,[PF_None]) or
+        not(taicpu(jump2).condition in [C_EQ..C_LE]) or
+        not IsJumpToLabel(taicpu(jump2)) then
+        exit;
+
+      firsttarget:=tasmlabel(JumpTargetOp(taicpu(jump))^.ref^.symbol);
+      secondtarget:=tasmlabel(JumpTargetOp(taicpu(jump2))^.ref^.symbol);
+      firstcond:=taicpu(jump).condition;
+      secondcond:=taicpu(jump2).condition;
+      if firsttarget=secondtarget then
+        flagscond:=secondcond
+      else
+        begin
+          next:=tai(jump2.next);
+          if not FindLabel(firsttarget,next) then
+            exit;
+          flagscond:=inverse_cond(secondcond);
+        end;
+
+      { does anything else use the result of the second comparison? }
+      TransferUsedRegs(TmpUsedRegs);
+      UpdateUsedRegs(TmpUsedRegs,tai(jump.next));
+      UpdateUsedRegs(TmpUsedRegs,tai(cmp2.next));
+      if RegUsedAfterInstruction(NR_DEFAULTFLAGS,jump2,TmpUsedRegs) then
+        exit;
+
+      if taicpu(cmp2).opcode=A_CMP then
+        taicpu(cmp2).opcode:=A_CCMP
+      else
+        taicpu(cmp2).opcode:=A_CCMN;
+      taicpu(cmp2).allocate_oper(4);
+      taicpu(cmp2).ops:=4;
+      taicpu(cmp2).loadconst(2,trueflags[flagscond]);
+      taicpu(cmp2).loadconditioncode(3,inverse_cond(firstcond));
+      AllocRegBetween(NR_DEFAULTFLAGS,jump,cmp2,UsedRegs);
+      firsttarget.decrefs;
+      DebugMsg(SPeepholeOptimization + 'CmpBccCmpBcc2CmpCcmpBcc done', cmp2);
+      RemoveInstruction(jump);
+      Result:=true;
+    end;
+
+
   function TCpuAsmOptimizer.PostPeepholeOptCMP(var p : tai): boolean;
     var
      hp1,hp2: tai;
+     count: longint;
     begin
       Result:=false;
+      { the jump behind the comparison may be merged with several others }
+      count:=0;
+      hp1:=p;
+      while (count<3) and
+        GetNextInstruction(hp1,hp1) do
+        begin
+          if MatchInstruction(hp1,[A_CCMP,A_CCMN],[C_None],[PF_None]) then
+            continue;
+          if not MergeCompareAndJump(hp1) then
+            break;
+          inc(count);
+          Result:=true;
+          hp1:=p;
+        end;
+      if Result then
+        exit;
       {
          cmp reg0,#0
          b.e/b.ne label
