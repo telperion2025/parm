@@ -3245,6 +3245,20 @@ implementation
                 ;
             end;
           end;
+        { the type of a tree that has been typechecked can't change any more: an
+          operation with a parent of type double can't have an operand of type
+          extended }
+        if forinline and
+           assigned(result) and
+           (result.nodetype=realconstn) and
+           (resultdef.typ=floatdef) and
+           (tfloatdef(resultdef).floattype in [s32real,s64real]) and
+           (trealconstnode(result).typedef<>resultdef) then
+          begin
+            hp:=crealconstnode.create(trealconstnode(result).value_real,resultdef);
+            result.free;
+            result:=hp;
+          end;
       end;
 
 
