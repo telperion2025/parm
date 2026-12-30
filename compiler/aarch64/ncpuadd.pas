@@ -344,12 +344,20 @@ interface
             if PopCnt(const) = 1, so don't bother checking anything other than 0 }
           if (compvaln.value.svalue<>0) or (nodetype in [gten,ltn]) or
             { If the condition is <= or >, the optimisation can still work as
-              long as the bit in question isn't the sign bit }
+              long as the result can't be negative and it's really the result
+              that is on the left hand side }
             (
               (nodetype in [gtn,lten]) and
               (
-                ((inputn.location.size=OS_S64) and (andconstn.value.svalue=$8000000000000000)) or
-                (not (inputn.location.size in [OS_64,OS_S64,OS_32]) and (longword(andconstn.value.uvalue)=$80000000))
+                (compvaln<>right) or
+                (nf_swapped in flags) or
+                (
+                  is_signed(andn.resultdef) and
+                  (
+                    (andconstn.value.svalue<0) or
+                    (((andconstn.value.uvalue shr (andn.resultdef.size*8-1)) and 1)<>0)
+                  )
+                )
               )
             )
             then
