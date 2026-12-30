@@ -33,6 +33,9 @@ interface
        private
          function int_to_real_mm_location: boolean;
        protected
+         { (v)cvtsi2sX only writes the lower part of the register, so the cpu
+           waits until its old value is known. Clearing it first avoids that }
+         procedure clear_int_to_real_result;
          function first_real_to_real : tnode;override;
          { procedure second_int_to_int;override; }
          { procedure second_string_to_string;override; }
@@ -260,6 +263,17 @@ implementation
       end;
 
 
+    procedure tx86typeconvnode.clear_int_to_real_result;
+      begin
+        if (cs_opt_level1 in current_settings.optimizerswitches) and
+           not(cs_opt_size in current_settings.optimizerswitches) then
+          if UseAVX then
+            emit_reg_reg_reg(A_VXORPS,S_NO,location.register,location.register,location.register)
+          else
+            emit_reg_reg(A_XORPS,S_NO,location.register,location.register);
+      end;
+
+
     procedure tx86typeconvnode.second_int_to_real;
       var
          leftref,
@@ -311,6 +325,8 @@ implementation
                     internalerror(2007120904);
                 end;
               end;
+
+            clear_int_to_real_result;
 
             { don't use left.location.size, because that one may be OS_32/OS_64
               if the lower bound of the orddef >= 0

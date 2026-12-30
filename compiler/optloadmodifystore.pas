@@ -407,6 +407,14 @@ unit optloadmodifystore;
                is_integer(tshlshrnode(ttypeconvnode(right).left).left.resultdef) and
                is_integer(tshlshrnode(ttypeconvnode(right).left).right.resultdef) and
                is_integer(ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).left.resultdef) and
+               { a shift of the smaller variable only gives the same result if no bits of the sign
+                 are shifted in, and if the cpu does not reduce the number of bits modulo its size }
+               ((ttypeconvnode(right).left.resultdef.size=left.resultdef.size) or
+                is_constintnode(tshlshrnode(ttypeconvnode(right).left).right) and
+                (tordconstnode(tshlshrnode(ttypeconvnode(right).left).right).value>=0) and
+                (tordconstnode(tshlshrnode(ttypeconvnode(right).left).right).value<left.resultdef.size*8) and
+                ((ttypeconvnode(right).left.nodetype=shln) or
+                 not is_signed(left.resultdef))) and
                ((localswitches*[cs_check_overflow,cs_check_range])=[]) and
                ((right.localswitches*[cs_check_overflow,cs_check_range])=[]) and
                valid_for_var(ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).left,false) and

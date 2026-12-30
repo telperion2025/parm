@@ -1,4 +1,4 @@
-{ %CPU=aarch64 }
+{ %CPU=aarch64,x86_64 }
 { %OPT=-O3 }
 { loops that are executed with vector instructions have to give the same results
   as if they are executed item by item }
