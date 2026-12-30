@@ -2259,8 +2259,10 @@ unit aoptx86;
               with insprop[p.opcode] do
                 begin
                   if (
-                    { xor %reg,%reg etc. is classed as a new value }
+                    { xor %reg,%reg etc. is classed as a new value, but cmp and xchg
+                      %reg,%reg don't change the register }
                     (([Ch_NoReadIfEqualRegs]*Ch)<>[]) and
+                    (p.opcode<>A_CMP) and (p.opcode<>A_XCHG) and
                     MatchOpType(p, top_reg, top_reg) and
                     (p.oper[0]^.reg = p.oper[1]^.reg) and
                     Reg1WriteOverwritesReg2Entirely(p.oper[1]^.reg,reg)
