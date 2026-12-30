@@ -60,6 +60,8 @@ unit optpair;
         { a: number of the parameter }
         po_pair,          { a pair }
         po_splat,         { the same number twice }
+        po_splat1,        { the first number of a pair twice }
+        po_splat2,        { the second number of a pair twice }
         { a, b: numbers of the parameters }
         po_combine,
         { a, b, c: numbers of the operations }
@@ -67,10 +69,14 @@ unit optpair;
         po_neg,po_abs,po_sqrt,
         po_fma,           { c+a*b }
         po_fms,           { c-a*b }
+        po_addp,          { the sum of the numbers of a, and the sum of the numbers of b }
         { the last operation if the result is a number }
         po_sum,           { first and second number of a added }
         po_first,         { first number of a }
-        po_second
+        po_second,
+        { a and b are numbers of parameters, a a number and b a pair }
+        po_mul1,          { a*first number of b }
+        po_mul2           { a*second number of b }
       );
 
       tpairop = record
@@ -94,8 +100,8 @@ unit optpair;
       tpairnodeclass = class of tpairnode;
 
     const
-      po_parameters = [po_pair,po_splat,po_combine];
-      po_numbers = [po_sum,po_first,po_second];
+      po_splats = [po_splat,po_splat1,po_splat2];
+      po_numbers = [po_sum,po_first,po_second,po_mul1,po_mul2];
 
     var
       cpairnode : tpairnodeclass = nil;
@@ -198,12 +204,15 @@ unit optpair;
 
     const
       max_statements = 400;
-      max_variables = 100;
+      max_variables = 200;
       { how far apart the assignments to a pair may be }
       max_distance = 16;
       max_depth = 12;
       { operations that have to be saved }
       min_gain = 2;
+      { a processor can do fewer of these at the same time than other operations }
+      gain_div = 2;
+      gain_sqrt = 3;
 
     type
       tnodearray = array of tnode;
@@ -211,6 +220,10 @@ unit optpair;
       tvariable = record
         { an access to it }
         ref : tnode;
+        { symbol or temp }
+        key : pointer;
+        { its value is not used outside of the loop or by the next iteration }
+        inner : boolean;
         { all statements that assign something to it, in this order }
         defs : array of longint;
         writes : longint;
@@ -233,23 +246,29 @@ unit optpair;
         readsmem,
         writesmem : boolean;
         { variable that gets the result, or -1 }
-        def : longint;
+        def,
+        { which of the assignments to the variable it is }
+        defnr : longint;
+        { statements before it that have to stay there }
+        needs : array of longint;
+        { is it part of a step? }
+        state : (ss_open,ss_active,ss_done);
         { variables that are read }
         uses_ : array of longint;
       end;
 
       tpaircombiner = object
         root : tnode;
-        failed : boolean;
+        failed,
+        { the tree is not the same any more }
+        modified : boolean;
         stmts : array of tstatementinfo;
         stmtcount : longint;
         vars : array of tvariable;
         varcount : longint;
         { variables the condition of the loop reads }
         condition : array of longint;
-        { the statements in their new order }
-        order : array of longint;
-        { the same with the two assignments to a pair as one step }
+        { the statements in their new order, with the two assignments to a pair as one step }
         steps : array of record
           s1,s2 : longint;
         end;
@@ -259,6 +278,17 @@ unit optpair;
         gain,
         combines : longint;
         haspair : boolean;
+        { pairs of variables that don't change in the loop }
+        fixedpairs : array of record
+          v1,v2 : longint;
+          temp : ttempcreatenode;
+        end;
+        { temps that are only needed by a part of an iteration: the values of
+          variables that have been split, and their pairs }
+        innertemps : array of record
+          temp : ttempcreatenode;
+          first,last : pnode;
+        end;
         { variables of pairs that are read separately }
         separate : array of record
           v,step : longint;
@@ -281,13 +311,25 @@ unit optpair;
         procedure scan;
 
         function depends(s1,s2 : longint) : boolean;
+        procedure finddependencies;
         function arrange : longint;
+
+        function worthsplitting : boolean;
+        function replacevar(var n : tnode;arg : pointer) : foreachnoderesult;
+        procedure splitvariables;
+        procedure addtemptoinner(temp : ttempcreatenode);
+        function noteinner(var n : tnode;arg : pointer) : foreachnoderesult;
+        procedure noteinnertemps(slot : pnode);
+        procedure placeinnertemps;
 
         procedure addseparate(v : longint);
         function newparam(n : tnode) : longint;
         function newop(kind : tpairopkind;a,b,c : longint) : longint;
         function build(n1,n2 : tnode;depth : longint) : longint;
         function sumofpair(n1,n2 : tnode) : boolean;
+        function paironesum(n : tnode;out n1,n2 : tnode) : boolean;
+        function halffactor(n : tnode;out other : tnode;out v : longint) : boolean;
+        function fixedpair(v1,v2 : longint) : ttempcreatenode;
         function visitseparate(var n : tnode;arg : pointer) : foreachnoderesult;
         procedure separateuses(n : tnode);
         function right(s : longint) : tnode;
@@ -317,8 +359,8 @@ unit optpair;
         vars:=nil;
         varcount:=0;
         condition:=nil;
-        order:=nil;
         steps:=nil;
+        fixedpairs:=nil;
         separate:=nil;
         separatecount:=0;
         stepcount:=0;
@@ -337,8 +379,8 @@ unit optpair;
         stmts:=nil;
         vars:=nil;
         condition:=nil;
-        order:=nil;
         steps:=nil;
+        fixedpairs:=nil;
         separate:=nil;
         ops:=nil;
         params:=nil;
@@ -352,20 +394,37 @@ unit optpair;
       end;
 
 
+    { the symbol or temp of a variable }
+    function keyof(n : tnode) : pointer;
+      begin
+        case n.nodetype of
+          loadn:
+            result:=tloadnode(n).symtableentry;
+          temprefn:
+            result:=ttemprefnode(n).tempinfo;
+          else
+            result:=nil;
+        end;
+      end;
+
+
     function tpaircombiner.findvar(n : tnode) : longint;
       var
         i : longint;
+        key : pointer;
       begin
-        n:=variableof(n);
         result:=-1;
-        if n.nodetype in [loadn,temprefn] then
+        key:=keyof(variableof(n));
+        if assigned(key) then
           for i:=0 to varcount-1 do
-            if vars[i].ref.isequal(n) then
+            if vars[i].key=key then
               exit(i);
       end;
 
 
     function tpaircombiner.addvar(n : tnode) : longint;
+      var
+        i : longint;
       begin
         result:=findvar(n);
         if result>=0 then
@@ -381,6 +440,10 @@ unit optpair;
         inc(varcount);
         fillchar(vars[result],sizeof(tvariable),0);
         vars[result].ref:=n;
+        vars[result].key:=keyof(n);
+        for i:=0 to high(innertemps) do
+          if vars[result].key=innertemps[i].temp.tempinfo then
+            vars[result].inner:=true;
         vars[result].partner:=-1;
         vars[result].excluded:=not is_double(n.resultdef);
       end;
@@ -528,6 +591,7 @@ unit optpair;
             if v>=0 then
               begin
                 stmts[stmtcount].def:=v;
+                stmts[stmtcount].defnr:=length(vars[v].defs);
                 setlength(vars[v].defs,length(vars[v].defs)+1);
                 vars[v].defs[high(vars[v].defs)]:=stmtcount;
                 if not is_double(tassignmentnode(n).right.resultdef) or
@@ -616,95 +680,301 @@ unit optpair;
       end;
 
 
-    { Moves the two assignments to every pair next to each other. If this is
-      impossible for a pair, the result is its first variable, otherwise -1. }
-    function tpaircombiner.arrange : longint;
+    procedure tpaircombiner.finddependencies;
+      var
+        s1,s2,count : longint;
+      begin
+        for s2:=0 to stmtcount-1 do
+          begin
+            count:=0;
+            for s1:=0 to s2-1 do
+              if depends(s1,s2) then
+                begin
+                  if count>=length(stmts[s2].needs) then
+                    setlength(stmts[s2].needs,count*2+8);
+                  stmts[s2].needs[count]:=s1;
+                  inc(count);
+                end;
+            setlength(stmts[s2].needs,count);
+          end;
+      end;
 
-      function join(s1,s2 : longint) : boolean;
+
+    { Finds an order with the two assignments to every pair next to each other. If
+      this is impossible, the result is the first variable of a pair that causes
+      it, otherwise -1. }
+    function tpaircombiner.arrange : longint;
+      var
+        conflict : longint;
+
+      { adds the statement and everything that it needs }
+      function add(s : longint) : boolean;
+
+        function addneeded(s : longint) : boolean;
+          var
+            i : longint;
+          begin
+            result:=true;
+            for i:=0 to high(stmts[s].needs) do
+              if not add(stmts[s].needs[i]) then
+                exit(false);
+          end;
+
         var
-          p1,p2,i,q : longint;
-          possible : boolean;
+          v,mate : longint;
         begin
-          p1:=-1;
-          p2:=-1;
-          for i:=0 to stmtcount-1 do
-            if order[i]=s1 then
-              p1:=i
-            else if order[i]=s2 then
-              p2:=i;
-          if p1>p2 then
+          if stmts[s].state=ss_done then
+            exit(true);
+          { does it need itself? }
+          if stmts[s].state=ss_active then
+            exit(false);
+          stmts[s].state:=ss_active;
+          v:=stmts[s].def;
+          mate:=-1;
+          if (v>=0) and (vars[v].partner>=0) then
             begin
-              i:=p1;
-              p1:=p2;
-              p2:=i;
+              mate:=vars[vars[v].partner].defs[stmts[s].defnr];
+              stmts[mate].state:=ss_active;
             end;
-          s1:=order[p1];
-          s2:=order[p2];
-          result:=not depends(s1,s2);
+          result:=addneeded(s) and ((mate<0) or addneeded(mate));
           if not result then
-            exit;
-          { move the second one up }
-          possible:=true;
-          for q:=p1+1 to p2-1 do
-            possible:=possible and not depends(order[q],s2);
-          if possible then
             begin
-              for q:=p2 downto p1+2 do
-                order[q]:=order[q-1];
-              order[p1+1]:=s2;
+              if (conflict<0) and (mate>=0) then
+                if vars[v].isfirst then
+                  conflict:=v
+                else
+                  conflict:=vars[v].partner;
               exit;
             end;
-          { move the first one down }
-          for q:=p1+1 to p2-1 do
-            if depends(s1,order[q]) then
-              exit(false);
-          for q:=p1 to p2-2 do
-            order[q]:=order[q+1];
-          order[p2-1]:=s1;
+          stmts[s].state:=ss_done;
+          if mate>=0 then
+            stmts[mate].state:=ss_done;
+          if (mate>=0) and not vars[v].isfirst then
+            begin
+              steps[stepcount].s1:=mate;
+              steps[stepcount].s2:=s;
+            end
+          else
+            begin
+              steps[stepcount].s1:=s;
+              steps[stepcount].s2:=mate;
+            end;
+          inc(stepcount);
         end;
 
       var
-        i,v,s1,s2 : longint;
+        i : longint;
       begin
-        setlength(order,stmtcount);
         for i:=0 to stmtcount-1 do
-          order[i]:=i;
-        result:=-1;
-        for v:=0 to varcount-1 do
-          if vars[v].isfirst then
-            for i:=0 to high(vars[v].defs) do
-              if not join(vars[v].defs[i],vars[vars[v].partner].defs[i]) then
-                exit(v);
+          stmts[i].state:=ss_open;
         setlength(steps,stmtcount);
         stepcount:=0;
-        i:=0;
-        while i<stmtcount do
-          begin
-            s1:=order[i];
-            s2:=-1;
-            inc(i);
-            v:=stmts[s1].def;
-            if (v>=0) and (vars[v].partner>=0) then
+        conflict:=-1;
+        result:=-1;
+        for i:=0 to stmtcount-1 do
+          if not add(i) then
+            begin
+              if conflict<0 then
+                internalerror(2026123001);
+              exit(conflict);
+            end;
+      end;
+
+{****************************************************************************
+                          Variables with several values
+****************************************************************************}
+
+    { The same variable often gets a new value for each unrolled iteration of an
+      inner loop. These values can only be calculated together if they have
+      different names. This is worth it for square roots and divisions. }
+
+    function iscostly(var n : tnode;arg : pointer) : foreachnoderesult;
+      begin
+        if is_double(n.resultdef) and
+           ((n.nodetype=slashn) or
+            (n.nodetype=inlinen) and (tinlinenode(n).inlinenumber=in_sqrt_real)) then
+          result:=fen_norecurse_true
+        else
+          result:=fen_false;
+      end;
+
+
+    function tpaircombiner.worthsplitting : boolean;
+      var
+        v,i,count : longint;
+      begin
+        result:=false;
+        for v:=0 to varcount-1 do
+          if not vars[v].excluded and (length(vars[v].defs)>1) then
+            begin
+              count:=0;
+              for i:=0 to high(vars[v].defs) do
+                if foreachnodestatic(tassignmentnode(stmts[vars[v].defs[i]].node).right,@iscostly,nil) then
+                  inc(count);
+              if count>1 then
+                exit(true);
+            end;
+      end;
+
+
+    type
+      tsplitinfo = record
+        key : pointer;
+        temp : ttempcreatenode;
+      end;
+      psplitinfo = ^tsplitinfo;
+
+    function tpaircombiner.replacevar(var n : tnode;arg : pointer) : foreachnoderesult;
+      var
+        hp : tnode;
+      begin
+        result:=fen_false;
+        if keyof(n)<>psplitinfo(arg)^.key then
+          exit;
+        hp:=ctemprefnode.create(psplitinfo(arg)^.temp);
+        hp.fileinfo:=n.fileinfo;
+        hp.flags:=hp.flags+n.flags*[nf_write,nf_modify];
+        n.free;
+        n:=hp;
+        do_firstpass(n);
+        result:=fen_norecurse_true;
+      end;
+
+
+    { all values but the last one get a temp }
+    procedure tpaircombiner.splitvariables;
+
+      function cansplit(v : longint) : boolean;
+        var
+          i,j : longint;
+        begin
+          result:=false;
+          if vars[v].excluded or (length(vars[v].defs)<2) then
+            exit;
+          for i:=0 to high(condition) do
+            if condition[i]=v then
+              exit;
+          { the value of the previous iteration }
+          for i:=0 to vars[v].defs[0] do
+            for j:=0 to high(stmts[i].uses_) do
+              if stmts[i].uses_[j]=v then
+                exit;
+          result:=true;
+        end;
+
+      var
+        v,i,s : longint;
+        info : tsplitinfo;
+      begin
+        for v:=0 to varcount-1 do
+          if cansplit(v) then
+            begin
+              info.key:=vars[v].key;
+              for i:=0 to high(vars[v].defs)-1 do
+                begin
+                  info.temp:=ctempcreatenode.create(s64floattype,s64floattype.size,tt_persistent,true);
+                  addtemptoinner(info.temp);
+                  typecheckpass(tnode(info.temp));
+                  foreachnode(pm_postprocess,tassignmentnode(stmts[vars[v].defs[i]].node).left,@replacevar,@info);
+                  for s:=vars[v].defs[i]+1 to vars[v].defs[i+1] do
+                    if stmts[s].node.nodetype=assignn then
+                      begin
+                        foreachnode(pm_postprocess,tassignmentnode(stmts[s].node).right,@replacevar,@info);
+                        if s<vars[v].defs[i+1] then
+                          foreachnode(pm_postprocess,tassignmentnode(stmts[s].node).left,@replacevar,@info);
+                      end;
+                end;
+            end;
+      end;
+
+
+    procedure tpaircombiner.addtemptoinner(temp : ttempcreatenode);
+      begin
+        setlength(innertemps,length(innertemps)+1);
+        innertemps[high(innertemps)].temp:=temp;
+        innertemps[high(innertemps)].first:=nil;
+        innertemps[high(innertemps)].last:=nil;
+      end;
+
+
+    function tpaircombiner.noteinner(var n : tnode;arg : pointer) : foreachnoderesult;
+      var
+        i : longint;
+      begin
+        result:=fen_false;
+        if n.nodetype=temprefn then
+          for i:=0 to high(innertemps) do
+            if innertemps[i].temp.tempinfo=ttemprefnode(n).tempinfo then
               begin
-                s2:=order[i];
-                inc(i);
-                if stmts[s2].def<>vars[v].partner then
-                  internalerror(2026122903);
-                if not vars[v].isfirst then
-                  begin
-                    s2:=s1;
-                    s1:=order[i-1];
-                  end;
+                if innertemps[i].first=nil then
+                  innertemps[i].first:=arg;
+                innertemps[i].last:=arg;
               end;
-            steps[stepcount].s1:=s1;
-            steps[stepcount].s2:=s2;
-            inc(stepcount);
+      end;
+
+
+    { finds the first and the last statement with each temp }
+    procedure tpaircombiner.noteinnertemps(slot : pnode);
+      begin
+        while assigned(slot^) do
+          case slot^.nodetype of
+            blockn:
+              slot:=@tblocknode(slot^).left;
+            statementn:
+              begin
+                noteinnertemps(@tstatementnode(slot^).left);
+                slot:=@tstatementnode(slot^).right;
+              end;
+            else
+              begin
+                foreachnode(pm_postprocess,slot^,@noteinner,slot);
+                exit;
+              end;
           end;
+      end;
+
+
+    { creates every temp directly before its first use and deletes it after the
+      last one: otherwise all of them would need a register in the whole loop }
+    procedure tpaircombiner.placeinnertemps;
+      var
+        i : longint;
+        block : tblocknode;
+        statements : tstatementnode;
+      begin
+        if root.nodetype=forn then
+          noteinnertemps(@tfornode(root).t2)
+        else
+          noteinnertemps(@twhilerepeatnode(root).right);
+        for i:=0 to high(innertemps) do
+          with innertemps[i] do
+            if first=nil then
+              temp.free
+            else
+              begin
+                block:=internalstatements(statements);
+                addstatement(statements,temp);
+                addstatement(statements,first^);
+                first^:=block;
+                block:=internalstatements(statements);
+                addstatement(statements,last^);
+                addstatement(statements,ctempdeletenode.create(temp));
+                last^:=block;
+              end;
+        exclude(root.transientflags,tnf_pass1_done);
+        innertemps:=nil;
       end;
 
 {****************************************************************************
                          Calculations with pairs
 ****************************************************************************}
+
+    function createpairtemp : ttempcreatenode;
+      begin
+        result:=ctempcreatenode.create(carraydef.getreusable_vector(s64floattype,2),16,tt_persistent,false);
+        result.includetempflag(ti_may_be_in_reg);
+      end;
+
 
     { the variable is needed as a number }
     procedure tpaircombiner.addseparate(v : longint);
@@ -812,6 +1082,13 @@ unit optpair;
       end;
 
 
+    function issum(n : tnode) : boolean;
+      begin
+        result:=(n.nodetype=addn) and is_double(n.resultdef) and
+          is_double(tbinarynode(n).left.resultdef) and is_double(tbinarynode(n).right.resultdef);
+      end;
+
+
     { the operations that calculate n1 and n2 together }
     function tpaircombiner.build(n1,n2 : tnode;depth : longint) : longint;
 
@@ -840,7 +1117,7 @@ unit optpair;
         end;
 
       var
-        v,a,b,c : longint;
+        v,a,b,c,oldgain,oldseparate : longint;
         l1,r1,l2,r2,h : tnode;
         neg : boolean;
       begin
@@ -855,6 +1132,24 @@ unit optpair;
             else
               h:=nil;
             exit(newop(po_pair,newparam(h),0,0));
+          end;
+        if (v>=0) and (vars[v].partner>=0) and (v=findvar(n2)) then
+          begin
+            { one of the numbers of a pair }
+            h:=nil;
+            if vars[v].isfirst then
+              begin
+                if creating then
+                  h:=ctemprefnode.create(vars[v].temp);
+                result:=newop(po_splat1,newparam(h),0,0);
+              end
+            else
+              begin
+                if creating then
+                  h:=ctemprefnode.create(vars[vars[v].partner].temp);
+                result:=newop(po_splat2,newparam(h),0,0);
+              end;
+            exit;
           end;
         if sameexpr(n1,n2) then
           begin
@@ -872,9 +1167,33 @@ unit optpair;
               end;
             exit(newop(po_splat,newparam(h),0,0));
           end;
+        if (depth<max_depth) and issum(n1) and issum(n2) then
+          begin
+            oldgain:=gain;
+            oldseparate:=separatecount;
+            if paironesum(n1,l1,r1) and paironesum(n2,l2,r2) then
+              begin
+                inc(gain);
+                a:=0;
+                b:=0;
+                if creating then
+                  begin
+                    a:=build(l1,r1,depth+1);
+                    b:=build(l2,r2,depth+1);
+                  end;
+                exit(newop(po_addp,a,b,0));
+              end;
+            gain:=oldgain;
+            separatecount:=oldseparate;
+          end;
         if (depth<max_depth) and samekind(n1,n2) then
           begin
-            inc(gain);
+            if n1.nodetype=slashn then
+              inc(gain,gain_div)
+            else if (n1.nodetype=inlinen) and (tinlinenode(n1).inlinenumber=in_sqrt_real) then
+              inc(gain,gain_sqrt)
+            else
+              inc(gain);
             case n1.nodetype of
               addn,subn,muln,slashn:
                 begin
@@ -888,7 +1207,10 @@ unit optpair;
                       r2:=h;
                     end;
                   a:=build(tbinarynode(n1).left,l2,depth+1);
-                  b:=build(tbinarynode(n1).right,r2,depth+1);
+                  if sameexpr(tbinarynode(n1).left,tbinarynode(n1).right) and sameexpr(l2,r2) then
+                    b:=a
+                  else
+                    b:=build(tbinarynode(n1).right,r2,depth+1);
                   case n1.nodetype of
                     addn:
                       result:=newop(po_add,a,b,0);
@@ -943,8 +1265,21 @@ unit optpair;
             end;
             internalerror(2026122902);
           end;
-        dec(gain);
         inc(combines);
+        c:=findvar(n2);
+        if (v>=0) and (c>=0) and
+           is_double(n1.resultdef) and is_double(n2.resultdef) and
+           (vars[v].writes=0) and (length(vars[v].defs)=0) and
+           (vars[c].writes=0) and (length(vars[c].defs)=0) then
+          begin
+            { they are combined before the loop }
+            if creating then
+              h:=ctemprefnode.create(fixedpair(v,c))
+            else
+              h:=nil;
+            exit(newop(po_pair,newparam(h),0,0));
+          end;
+        dec(gain);
         separateuses(n1);
         separateuses(n2);
         if creating then
@@ -989,22 +1324,68 @@ unit optpair;
       end;
 
 
-    function issum(n : tnode) : boolean;
+    { is the sum n the sum of the numbers of a pair n1,n2? }
+    function tpaircombiner.paironesum(n : tnode;out n1,n2 : tnode) : boolean;
       begin
-        result:=(n.nodetype=addn) and is_double(n.resultdef) and
-          is_double(tbinarynode(n).left.resultdef) and is_double(tbinarynode(n).right.resultdef);
+        n1:=tbinarynode(n).left;
+        n2:=tbinarynode(n).right;
+        result:=sumofpair(n1,n2);
+        if not result then
+          begin
+            n1:=tbinarynode(n).right;
+            n2:=tbinarynode(n).left;
+            result:=sumofpair(n1,n2);
+          end;
+      end;
+
+
+    { is n a product of the variable v, which is part of a pair, and something else? }
+    function tpaircombiner.halffactor(n : tnode;out other : tnode;out v : longint) : boolean;
+      begin
+        result:=false;
+        if (n.nodetype<>muln) or not is_double(n.resultdef) or
+           not is_double(tbinarynode(n).left.resultdef) or
+           not is_double(tbinarynode(n).right.resultdef) then
+          exit;
+        other:=tbinarynode(n).left;
+        v:=findvar(tbinarynode(n).right);
+        if (v<0) or (vars[v].partner<0) then
+          begin
+            other:=tbinarynode(n).right;
+            v:=findvar(tbinarynode(n).left);
+          end;
+        result:=(v>=0) and (vars[v].partner>=0);
+      end;
+
+
+    function tpaircombiner.fixedpair(v1,v2 : longint) : ttempcreatenode;
+      var
+        i : longint;
+      begin
+        for i:=0 to high(fixedpairs) do
+          if (fixedpairs[i].v1=v1) and (fixedpairs[i].v2=v2) then
+            exit(fixedpairs[i].temp);
+        result:=createpairtemp;
+        setlength(fixedpairs,length(fixedpairs)+1);
+        fixedpairs[high(fixedpairs)].v1:=v1;
+        fixedpairs[high(fixedpairs)].v2:=v2;
+        fixedpairs[high(fixedpairs)].temp:=result;
       end;
 
 
     function tpaircombiner.visitseparate(var n : tnode;arg : pointer) : foreachnoderesult;
       var
         v : longint;
+        n1,n2 : tnode;
       begin
         result:=fen_false;
-        if issum(n) and
-           (sumofpair(tbinarynode(n).left,tbinarynode(n).right) or
-            sumofpair(tbinarynode(n).right,tbinarynode(n).left)) then
+        if issum(n) and paironesum(n,n1,n2) then
           result:=fen_norecurse_false
+        else if halffactor(n,n1,v) then
+          begin
+            foreachnode(pm_postprocess,n1,@self.visitseparate,nil);
+            result:=fen_norecurse_false;
+          end
         else if n.nodetype in [loadn,temprefn] then
           begin
             v:=findvar(n);
@@ -1172,9 +1553,7 @@ unit optpair;
         changed : boolean;
       begin
         result:=false;
-        scan;
-        if failed then
-          exit;
+        finddependencies;
         selectpairs;
         repeat
           v:=arrange;
@@ -1260,22 +1639,32 @@ unit optpair;
 
     function tpaircombiner.replacesums(var n : tnode;arg : pointer) : foreachnoderesult;
       var
-        hp : tnode;
-        sum : longint;
-        straight : boolean;
+        hp,n1,n2 : tnode;
+        v,op1,op2 : longint;
       begin
         result:=fen_false;
-        if not issum(n) then
-          exit;
-        straight:=sumofpair(tbinarynode(n).left,tbinarynode(n).right);
-        if not straight and not sumofpair(tbinarynode(n).right,tbinarynode(n).left) then
-          exit;
-        startnode(nil);
-        if straight then
-          sum:=build(tbinarynode(n).left,tbinarynode(n).right,0)
+        if issum(n) and paironesum(n,n1,n2) then
+          begin
+            startnode(nil);
+            newop(po_sum,build(n1,n2,0),0,0);
+          end
+        else if halffactor(n,n1,v) then
+          begin
+            startnode(nil);
+            op1:=newparam(n1.getcopy);
+            if vars[v].isfirst then
+              begin
+                op2:=newparam(ctemprefnode.create(vars[v].temp));
+                newop(po_mul1,op1,op2,0);
+              end
+            else
+              begin
+                op2:=newparam(ctemprefnode.create(vars[vars[v].partner].temp));
+                newop(po_mul2,op1,op2,0);
+              end;
+          end
         else
-          sum:=build(tbinarynode(n).right,tbinarynode(n).left,0);
-        newop(po_sum,sum,0,0);
+          exit;
         hp:=finishnode;
         hp.fileinfo:=n.fileinfo;
         n.free;
@@ -1312,8 +1701,24 @@ unit optpair;
       var
         block,body : tblocknode;
         statements,bodystatements : tstatementnode;
-        i,v,op1,op2 : longint;
+        i,v : longint;
         n : tnode;
+
+      procedure combinebefore(temp : ttempcreatenode;v1,v2 : longint);
+        var
+          op1,op2 : longint;
+        begin
+          { the value of an inner variable doesn't matter here, and its temp doesn't exist }
+          if vars[v1].inner then
+            v1:=v2
+          else if vars[v2].inner then
+            v2:=v1;
+          startnode(ctemprefnode.create(temp));
+          op1:=newparam(vars[v1].ref.getcopy);
+          op2:=newparam(vars[v2].ref.getcopy);
+          newop(po_combine,op1,op2,0);
+          addstatement(statements,finishnode);
+        end;
 
       procedure addseparated(v : longint);
         begin
@@ -1327,22 +1732,23 @@ unit optpair;
 
       begin
         block:=internalstatements(statements);
+        { the tree of the loop will be changed }
+        for v:=0 to varcount-1 do
+          begin
+            vars[v].ref:=vars[v].ref.getcopy;
+            node_reset_flags(vars[v].ref,[nf_write,nf_modify],[tnf_pass1_done]);
+          end;
         for v:=0 to varcount-1 do
           if vars[v].isfirst then
             begin
-              { the tree of the loop will be changed }
-              vars[v].ref:=vars[v].ref.getcopy;
-              vars[vars[v].partner].ref:=vars[vars[v].partner].ref.getcopy;
-              node_reset_flags(vars[v].ref,[nf_write,nf_modify],[tnf_pass1_done]);
-              node_reset_flags(vars[vars[v].partner].ref,[nf_write,nf_modify],[tnf_pass1_done]);
-              vars[v].temp:=ctempcreatenode.create(carraydef.getreusable_vector(s64floattype,2),16,tt_persistent,false);
-              vars[v].temp.includetempflag(ti_may_be_in_reg);
-              addstatement(statements,vars[v].temp);
-              startnode(ctemprefnode.create(vars[v].temp));
-              op1:=newparam(vars[v].ref.getcopy);
-              op2:=newparam(vars[vars[v].partner].ref.getcopy);
-              newop(po_combine,op1,op2,0);
-              addstatement(statements,finishnode);
+              vars[v].temp:=createpairtemp;
+              if vars[v].inner and vars[vars[v].partner].inner then
+                addtemptoinner(vars[v].temp)
+              else
+                begin
+                  addstatement(statements,vars[v].temp);
+                  combinebefore(vars[v].temp,v,vars[v].partner);
+                end;
             end;
         body:=internalstatements(bodystatements);
         for i:=0 to stepcount-1 do
@@ -1378,18 +1784,27 @@ unit optpair;
             twhilerepeatnode(root).right.free;
             twhilerepeatnode(root).right:=body;
           end;
+        for i:=0 to high(fixedpairs) do
+          begin
+            addstatement(statements,fixedpairs[i].temp);
+            combinebefore(fixedpairs[i].temp,fixedpairs[i].v1,fixedpairs[i].v2);
+          end;
         exclude(root.transientflags,tnf_pass1_done);
         addstatement(statements,root);
+        for i:=0 to high(fixedpairs) do
+          addstatement(statements,ctempdeletenode.create(fixedpairs[i].temp));
         for v:=0 to varcount-1 do
-          if vars[v].isfirst then
+          if vars[v].isfirst and
+             not(vars[v].inner and vars[vars[v].partner].inner) then
             begin
-              addstatement(statements,part(v));
-              addstatement(statements,part(vars[v].partner));
+              if not vars[v].inner then
+                addstatement(statements,part(v));
+              if not vars[vars[v].partner].inner then
+                addstatement(statements,part(vars[v].partner));
               addstatement(statements,ctempdeletenode.create(vars[v].temp));
             end;
         for v:=0 to varcount-1 do
-          if vars[v].partner>=0 then
-            vars[v].ref.free;
+          vars[v].ref.free;
         result:=block;
       end;
 
@@ -1417,19 +1832,43 @@ unit optpair;
       var
         c : tpaircombiner;
         storefilepos : tfileposinfo;
+
+      procedure change;
+        begin
+          if not ppairinfo(arg)^.changed and assigned(ppairinfo(arg)^.beforechange) then
+            ppairinfo(arg)^.beforechange();
+          ppairinfo(arg)^.changed:=true;
+        end;
+
       begin
         result:=fen_false;
         if not(n.nodetype in [forn,whilerepeatn]) then
           exit;
         storefilepos:=current_filepos;
         current_filepos:=n.fileinfo;
+        c.innertemps:=nil;
+        c.modified:=false;
         c.init(n);
-        if c.analyze then
+        c.scan;
+        if not c.failed and c.worthsplitting then
           begin
-            if not ppairinfo(arg)^.changed and assigned(ppairinfo(arg)^.beforechange) then
-              ppairinfo(arg)^.beforechange();
-            ppairinfo(arg)^.changed:=true;
+            change;
+            c.modified:=true;
+            c.splitvariables;
+            { every value is a variable now }
+            c.init(n);
+            c.scan;
+          end;
+        if not c.failed and c.analyze then
+          begin
+            change;
+            c.modified:=true;
             n:=c.buildloop;
+          end;
+        if c.modified then
+          begin
+            if assigned(c.innertemps) then
+              c.placeinnertemps;
             do_firstpass(n);
           end;
         c.done;
