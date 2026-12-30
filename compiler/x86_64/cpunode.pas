@@ -62,7 +62,8 @@ unit cpunode;
        nx64flw,
 {$endif DISABLE_WIN64_SEH}
        nx64inl,
-       nx64set
+       nx64set,
+       nx64vec
 {$else}
        llvmnode
 {$endif ndef llvm}
