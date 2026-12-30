@@ -17202,6 +17202,11 @@ unit aoptx86;
             else
               Break;
 
+            { From here on it's no longer a copy of the source register, also if
+              only a part of it was written, e.g. movb (%rcx,%rax),%al }
+            if RegModifiedByInstruction(FullTargetReg,hp1) then
+              Break;
+
             old_hp1:=hp1;
           end;
 
