@@ -44,6 +44,7 @@ Interface
         function PeepHoleOptPass1Cpu(var p: tai): boolean; override;
         function PeepHoleOptPass2Cpu(var p: tai): boolean; override;
         function PostPeepHoleOptsCpu(var p: tai): boolean; override;
+        procedure PostPeepHoleOpts; override;
         function RegLoadedWithNewValue(reg: tregister; hp: tai): boolean;override;
         function InstructionLoadsFromReg(const reg: TRegister; const hp: tai): boolean;override;
         function LookForPostindexedPattern(var p : tai) : boolean;
@@ -79,6 +80,7 @@ Interface
         function PostPeepholeOptCMP(var p: tai): boolean;
         function PostPeepholeOptTST(var p: tai): Boolean;
         function PostPeepholeOptCall(var p: tai): Boolean;
+        procedure MoveExitsBeforeFrame;
       protected
         { Like UpdateUsedRegs, but ignores deallocations }
         class procedure UpdateIntRegsNoDealloc(var AUsedRegs: TAllUsedRegs; p: Tai); static;
@@ -100,6 +102,7 @@ Implementation
     cgutils,
     procinfo,
     paramgr,
+    aasmdata,
     verbose;
 
 {$ifdef DEBUG_AOPTCPU}
@@ -2511,6 +2514,16 @@ Implementation
     end;
 
 
+  { is it a memory location that is addressed with the stack pointer? }
+  function IsStackRef(const op: toper): boolean;
+    begin
+      result:=(op.typ=top_ref) and
+        (op.ref^.base=NR_SP) and
+        (op.ref^.index=NR_NO) and
+        not assigned(op.ref^.symbol);
+    end;
+
+
   { change
 
       bl     abc
@@ -2530,14 +2543,6 @@ Implementation
     in the stack frame is needed any more, so there must not be anything but
     saved registers }
   function TCpuAsmOptimizer.PostPeepholeOptCall(var p: tai): Boolean;
-
-    function IsStackRef(const op: toper): boolean;
-      begin
-        result:=(op.typ=top_ref) and
-          (op.ref^.base=NR_SP) and
-          (op.ref^.index=NR_NO) and
-          not assigned(op.ref^.symbol);
-      end;
 
     { does anything in the routine use the frame pointer or the address of
       something in the stack frame? }
@@ -2768,6 +2773,605 @@ Implementation
               ;
           end;
         end;
+    end;
+
+
+  { If a routine can finish before it has called anything, like
+
+      if p^.next=nil then
+        exit;
+
+    the condition is evaluated and the routine is left before the stack frame is
+    set up and any register is saved:
+
+        stp   x19,x20,[sp,#-32]!             mov   x9,x0
+        stp   x29,x30,[sp,#16]               ldr   x0,[x0]
+        add   x29,sp,#16                     cbz   x0,.L3
+        mov   x19,x0                         stp   x19,x20,[sp,#-32]!
+        ldr   x0,[x0]                        stp   x29,x30,[sp,#16]
+        cbz   x0,.L1                  =>     add   x29,sp,#16
+        bl    something                      mov   x19,x9
+        ...                                  bl    something
+      .L1:                                   ...
+        mov   x0,x19                       .L1:
+        ldp   x29,x30,[sp,#16]               mov   x0,x19
+        ldp   x19,x20,[sp],#32               ldp   x29,x30,[sp,#16]
+        ret                                  ldp   x19,x20,[sp],#32
+                                             ret
+                                           .L3:
+                                             mov   x0,x9
+                                             ret
+
+    Until the frame has been set up, the registers that have to be saved are
+    replaced by registers that needn't be }
+  procedure TCpuAsmOptimizer.MoveExitsBeforeFrame;
+    const
+      maxentry = 12;
+      maxleave = 6;
+      maxexits = 4;
+      maxsaved = 5;
+
+      { instructions whose operands are described correctly by
+        spilling_get_operation_type and that don't do anything unusual }
+      simpleinstructions = [
+        A_MOV,A_MOVZ,A_MOVN,A_MOVK,A_MVN,A_NEG,A_ADD,A_SUB,A_AND,A_ORR,A_EOR,
+        A_BIC,A_ORN,A_EON,A_LSL,A_LSR,A_ASR,A_ROR,A_LSLV,A_LSRV,A_ASRV,A_RORV,
+        A_UBFX,A_UBFIZ,A_SBFX,A_BFI,A_BFXIL,A_SXTB,A_SXTH,A_SXTW,A_UXTB,A_UXTH,
+        A_MUL,A_MADD,A_MSUB,A_UMULL,A_SMULL,A_UMULH,A_SMULH,A_UDIV,A_SDIV,
+        A_CLZ,A_RBIT,A_CSEL,A_CSET,A_CSETM,A_CSINV,A_CMP,A_CMN,A_CCMP,A_CCMN,A_TST,
+        A_ADRP,A_ADR,A_LDR,A_LDUR,A_LDP,A_STR,A_STUR,A_STP,
+        A_FMOV,A_FADD,A_FSUB,A_FMUL,A_FDIV,A_FNEG,A_FABS,A_FSQRT,A_FMADD,A_FMSUB,
+        A_FCMP,A_FCMPE,A_FCVT,A_FCVTZS,A_SCVTF,A_UCVTF,A_FCSEL];
+
+    type
+      tregsets = record
+        { all registers that occur, and the ones among them that have to be
+          saved and got a value }
+        used,saved: array[R_INTREGISTER..R_MMREGISTER] of tcpuregisterset;
+      end;
+
+      texit = record
+        jump: tai;
+        { the routine is left if the jump isn't taken }
+        inverted: boolean;
+        code: array[1..maxleave+1] of tai;
+        count: longint;
+      end;
+
+    var
+      replacement: array[R_INTREGISTER..R_MMREGISTER,tsuperregister] of tsuperregister;
+
+
+    function MustBeSaved(reg: tregister): boolean;
+      begin
+        result:=
+          ((getregtype(reg)=R_INTREGISTER) and
+           (getsupreg(reg) in [RS_X19..RS_X28])) or
+          ((getregtype(reg)=R_MMREGISTER) and
+           (getsupreg(reg) in [RS_D8..RS_D15]));
+      end;
+
+
+    function AddRegister(reg: tregister; optype: topertype; var regs: tregsets): boolean;
+      begin
+        result:=false;
+        if reg=NR_NO then
+          exit(true);
+        case getregtype(reg) of
+          R_INTREGISTER:
+            if (getsupreg(reg) in [RS_X16..RS_X18,RS_X29,RS_X30]) or
+              (reg=NR_SP) or (reg=NR_WSP) then
+              exit;
+          R_MMREGISTER:
+            { only the lower half of a register is saved }
+            if MustBeSaved(reg) and
+              not(getsubreg(reg) in [R_SUBFS,R_SUBFD,R_SUBMMS,R_SUBMMD]) then
+              exit;
+          else
+            exit;
+        end;
+        if MustBeSaved(reg) then
+          begin
+            if optype=operand_write then
+              include(regs.saved[getregtype(reg)],getsupreg(reg))
+            { reading a register that hasn't got a value yet is harmless, it
+              happens in case of "csel w19,wzr,w19,eq": the register itself is
+              read then, like in the original code. It can't be changed though }
+            else if (optype=operand_readwrite) and
+              not(getsupreg(reg) in regs.saved[getregtype(reg)]) then
+              exit;
+          end;
+        include(regs.used[getregtype(reg)],getsupreg(reg));
+        result:=true;
+      end;
+
+
+    { adds the registers of the instruction to regs, returns false if the
+      instruction can't be executed without the frame }
+    function AddInstruction(p: taicpu; isjump: boolean; var regs: tregsets): boolean;
+      var
+        pass,i: longint;
+        optype: topertype;
+      begin
+        result:=false;
+        { the values that are read come from before the instruction }
+        for pass:=1 to 2 do
+          for i:=0 to p.ops-1-ord(isjump) do
+            begin
+              if isjump then
+                optype:=operand_read
+              else
+                optype:=p.spilling_get_operation_type(i);
+              case p.oper[i]^.typ of
+                top_reg:
+                  begin
+                    if (pass=1)=(optype<>operand_write) then
+                      if not AddRegister(p.oper[i]^.reg,optype,regs) then
+                        exit;
+                  end;
+                top_ref:
+                  if (pass=1) and
+                    (not AddRegister(p.oper[i]^.ref^.base,p.spilling_get_operation_type_ref(i,p.oper[i]^.ref^.base),regs) or
+                     not AddRegister(p.oper[i]^.ref^.index,operand_read,regs)) then
+                    exit;
+                top_const,
+                top_realconst,
+                top_shifterop,
+                top_conditioncode:
+                  ;
+                else
+                  exit;
+              end;
+            end;
+        result:=true;
+      end;
+
+
+    { result:=false for something that isn't expected here }
+    function IsIgnored(p: tai): boolean;
+      begin
+        result:=
+          (p.typ in SkipInstr+[ait_label]-[ait_section,ait_seh_directive]) or
+          ((p.typ=ait_marker) and
+           not(tai_marker(p).kind in [mark_AsmBlockStart,mark_AsmBlockEnd]));
+      end;
+
+
+    function JumpLabel(p: tai): tasmlabel;
+      var
+        op: poper;
+      begin
+        result:=nil;
+        if taicpu(p).ops=0 then
+          exit;
+        op:=taicpu(p).oper[taicpu(p).ops-1];
+        if (op^.typ=top_ref) and
+          assigned(op^.ref^.symbol) and
+          (op^.ref^.symbol is tasmlabel) and
+          (op^.ref^.offset=0) then
+          result:=tasmlabel(op^.ref^.symbol);
+      end;
+
+
+    function IsConditionalJump(p: tai): boolean;
+      begin
+        result:=
+          ((taicpu(p).opcode in [A_CBZ,A_CBNZ,A_TBZ,A_TBNZ]) or
+           ((taicpu(p).opcode=A_B) and
+            (taicpu(p).condition in [C_EQ..C_LE]))) and
+          assigned(JumpLabel(p));
+      end;
+
+
+    function IsFrameSetup(p: tai): boolean;
+      var
+        i: longint;
+      begin
+        result:=false;
+        with taicpu(p) do
+          case opcode of
+            A_STP,A_STR:
+              begin
+                if not IsStackRef(oper[ops-1]^) or
+                  not(oper[ops-1]^.ref^.addressmode in [AM_OFFSET,AM_PREINDEXED]) or
+                  (oppostfix<>PF_None) then
+                  exit;
+                for i:=0 to ops-2 do
+                  if (oper[i]^.typ<>top_reg) or
+                    not(MustBeSaved(oper[i]^.reg) or
+                        (oper[i]^.reg=NR_FP) or
+                        (oper[i]^.reg=NR_LR)) then
+                    exit;
+                result:=true;
+              end;
+            A_SUB,A_ADD,A_MOV:
+              result:=
+                (oper[0]^.typ=top_reg) and
+                ((oper[0]^.reg=NR_SP) or
+                 ((oper[0]^.reg=NR_FP) and (opcode<>A_SUB))) and
+                MatchOperand(oper[1]^,NR_SP) and
+                ((ops=2) or
+                 ((ops=3) and (oper[2]^.typ=top_const)));
+            else
+              ;
+          end;
+      end;
+
+
+    function IsFrameRemoval(p: tai): boolean;
+      var
+        i: longint;
+      begin
+        result:=false;
+        with taicpu(p) do
+          case opcode of
+            A_LDP,A_LDR:
+              begin
+                if not IsStackRef(oper[ops-1]^) or
+                  not(oper[ops-1]^.ref^.addressmode in [AM_OFFSET,AM_POSTINDEXED]) or
+                  (oppostfix<>PF_None) then
+                  exit;
+                for i:=0 to ops-2 do
+                  if (oper[i]^.typ<>top_reg) or
+                    not(MustBeSaved(oper[i]^.reg) or
+                        (oper[i]^.reg=NR_FP) or
+                        (oper[i]^.reg=NR_LR)) then
+                    exit;
+                result:=true;
+              end;
+            A_ADD,A_MOV:
+              result:=
+                MatchOperand(oper[0]^,NR_SP) and
+                (MatchOperand(oper[1]^,NR_SP) or
+                 MatchOperand(oper[1]^,NR_FP)) and
+                ((ops=2) or
+                 ((ops=3) and (oper[2]^.typ=top_const)));
+            else
+              ;
+          end;
+      end;
+
+
+    { is the routine left soon after p, without anything that needs the frame? }
+    function FindExit(p: tai; regs: tregsets; var all: tregsets; out ex: texit): boolean;
+      var
+        steps: longint;
+        lab: tasmlabel;
+        frameremoved: boolean;
+        rt: tregistertype;
+      begin
+        result:=false;
+        ex.count:=0;
+        frameremoved:=false;
+        for steps:=1 to 200 do
+          begin
+            if not assigned(p) then
+              exit;
+            if p.typ<>ait_instruction then
+              begin
+                if not IsIgnored(p) then
+                  exit;
+              end
+            else if (taicpu(p).opcode=A_RET) or
+              ((taicpu(p).opcode=A_B) and
+               (taicpu(p).condition=C_None) and
+               not assigned(JumpLabel(p))) then
+              begin
+                if not frameremoved or
+                  (taicpu(p).ops<>ord(taicpu(p).opcode=A_B)) or
+                  ((taicpu(p).opcode=A_B) and
+                   ((taicpu(p).oper[0]^.typ<>top_ref) or
+                    not assigned(taicpu(p).oper[0]^.ref^.symbol) or
+                    (taicpu(p).oper[0]^.ref^.offset<>0))) then
+                  exit;
+                inc(ex.count);
+                ex.code[ex.count]:=p;
+                for rt:=low(regs.used) to high(regs.used) do
+                  begin
+                    all.used[rt]:=all.used[rt]+regs.used[rt];
+                    all.saved[rt]:=all.saved[rt]+regs.saved[rt];
+                  end;
+                exit(true);
+              end
+            else if (taicpu(p).opcode=A_B) and
+              (taicpu(p).condition=C_None) then
+              begin
+                lab:=JumpLabel(p);
+                p:=getlabelwithsym(lab);
+                continue;
+              end
+            else if IsFrameRemoval(p) then
+              frameremoved:=true
+            else
+              begin
+                if frameremoved or
+                  (ex.count=maxleave) or
+                  not(taicpu(p).opcode in simpleinstructions) or
+                  not AddInstruction(taicpu(p),false,regs) then
+                  exit;
+                inc(ex.count);
+                ex.code[ex.count]:=p;
+              end;
+            p:=tai(p.next);
+          end;
+      end;
+
+
+    { copies p. defined contains the registers that have got their value before
+      p, these are the ones that have been replaced }
+    function CopyInstruction(p: tai; isjump: boolean; var defined: tregsets): taicpu;
+
+      procedure ReplaceRegister(var reg: tregister);
+        begin
+          if (reg<>NR_NO) and MustBeSaved(reg) and
+            (getsupreg(reg) in defined.saved[getregtype(reg)]) then
+            setsupreg(reg,replacement[getregtype(reg),getsupreg(reg)]);
+        end;
+
+      var
+        i,pass: longint;
+        iswrite: boolean;
+      begin
+        result:=taicpu(p.getcopy);
+        for pass:=1 to 2 do
+          for i:=0 to result.ops-1 do
+            case result.oper[i]^.typ of
+              top_reg:
+                begin
+                  iswrite:=not isjump and (taicpu(p).spilling_get_operation_type(i)=operand_write);
+                  if iswrite<>(pass=2) then
+                    continue;
+                  if iswrite and MustBeSaved(result.oper[i]^.reg) then
+                    include(defined.saved[getregtype(result.oper[i]^.reg)],getsupreg(result.oper[i]^.reg));
+                  ReplaceRegister(result.oper[i]^.reg);
+                end;
+              top_ref:
+                if pass=1 then
+                  begin
+                    ReplaceRegister(result.oper[i]^.ref^.base);
+                    ReplaceRegister(result.oper[i]^.ref^.index);
+                  end;
+              else
+                ;
+            end;
+      end;
+
+
+    var
+      hp,first,last,next,continueat: tai;
+      entry: array[1..maxentry] of tai;
+      exits: array[1..maxexits] of texit;
+      ex: texit;
+      entrycount,exitcount,validcount,savedcount,i,j: longint;
+      regs,validregs,all,defined: tregsets;
+      rt: tregistertype;
+      sr,newsr: tsuperregister;
+      lab: tasmlabel;
+      jump: taicpu;
+    begin
+      if not(cs_opt_level3 in current_settings.optimizerswitches) or
+        (cs_opt_size in current_settings.optimizerswitches) or
+        { the caller would be missing in the stack trace of an error that happens
+          before the frame has been set up }
+        (cs_use_lineinfo in current_settings.globalswitches) or
+        (target_info.system=system_aarch64_win64) or
+        not assigned(current_procinfo) or
+        current_procinfo.has_nestedprocs or
+        (current_procinfo.procdef.proctypeoption=potype_exceptfilter) or
+        (current_procinfo.flags*[pi_has_assembler_block,pi_is_assembler,pi_has_unwind_info,
+          pi_uses_exceptions,pi_has_implicit_finally,pi_needs_implicit_finally]<>[]) then
+        exit;
+
+      { find the instructions that set up the frame }
+      first:=nil;
+      last:=nil;
+      hp:=tai(asml.first);
+      while assigned(hp) do
+        begin
+          if hp.typ=ait_instruction then
+            begin
+              if not IsFrameSetup(hp) then
+                break;
+              if not assigned(first) then
+                first:=hp;
+              last:=hp;
+            end
+          { sections are only expected before the code }
+          else if not IsIgnored(hp) and
+            (assigned(first) or (hp.typ<>ait_section)) then
+            exit
+          else if assigned(first) and
+            (hp.typ=ait_label) and tai_label(hp).labsym.is_used then
+            break;
+          hp:=tai(hp.next);
+        end;
+      if not assigned(first) then
+        exit;
+
+      { follow the code from there up to the last place where it can be left }
+      fillchar(regs,sizeof(regs),0);
+      fillchar(all,sizeof(all),0);
+      validregs:=regs;
+      entrycount:=0;
+      exitcount:=0;
+      validcount:=0;
+      continueat:=nil;
+      while assigned(hp) and (exitcount<maxexits) do
+        begin
+          if hp.typ<>ait_instruction then
+            begin
+              if not IsIgnored(hp) then
+                break;
+            end
+          else
+            begin
+              if entrycount=maxentry then
+                break;
+              if IsConditionalJump(hp) then
+                begin
+                  if not AddInstruction(taicpu(hp),true,regs) then
+                    break;
+                  next:=getlabelwithsym(JumpLabel(hp));
+                  if not assigned(next) then
+                    break;
+                  if FindExit(next,regs,all,ex) then
+                    begin
+                      next:=tai(hp.next);
+                      ex.inverted:=false;
+                    end
+                  else if FindExit(tai(hp.next),regs,all,ex) then
+                    ex.inverted:=true
+                  else
+                    break;
+                  ex.jump:=hp;
+                  inc(exitcount);
+                  exits[exitcount]:=ex;
+                  inc(entrycount);
+                  entry[entrycount]:=hp;
+                  validcount:=entrycount;
+                  validregs:=regs;
+                  continueat:=next;
+                  hp:=next;
+                  continue;
+                end;
+              if not(taicpu(hp).opcode in simpleinstructions) or
+                not AddInstruction(taicpu(hp),false,regs) then
+                break;
+              inc(entrycount);
+              entry[entrycount]:=hp;
+            end;
+          hp:=tai(hp.next);
+        end;
+      if exitcount=0 then
+        exit;
+
+      { choose the replacements. No parameters are passed in x9-x15 and v16-v31 }
+      savedcount:=0;
+      for rt:=low(all.saved) to high(all.saved) do
+        begin
+          all.used[rt]:=all.used[rt]+validregs.used[rt];
+          all.saved[rt]:=all.saved[rt]+validregs.saved[rt];
+          if rt=R_INTREGISTER then
+            newsr:=RS_X9
+          else
+            newsr:=RS_D16;
+          for sr:=RS_X0 to RS_X30 do
+            if sr in all.saved[rt] then
+              begin
+                while newsr in all.used[rt] do
+                  inc(newsr);
+                if ((rt=R_INTREGISTER) and (newsr>RS_X15)) or
+                  (newsr>RS_D31) then
+                  exit;
+                replacement[rt,sr]:=newsr;
+                inc(newsr);
+                if sr in validregs.saved[rt] then
+                  inc(savedcount);
+              end;
+        end;
+      if savedcount>maxsaved then
+        exit;
+
+      { the code before the frame, and the exits behind the instructions that
+        leave the routine now }
+      fillchar(regs,sizeof(regs),0);
+      j:=1;
+      for i:=1 to validcount do
+        begin
+          jump:=CopyInstruction(entry[i],(j<=exitcount) and (entry[i]=exits[j].jump),regs);
+          asml.insertbefore(jump,first);
+          if (j<=exitcount) and (entry[i]=exits[j].jump) then
+            begin
+              if exits[j].inverted then
+                case jump.opcode of
+                  A_CBZ:
+                    jump.opcode:=A_CBNZ;
+                  A_CBNZ:
+                    jump.opcode:=A_CBZ;
+                  A_TBZ:
+                    jump.opcode:=A_TBNZ;
+                  A_TBNZ:
+                    jump.opcode:=A_TBZ;
+                  else
+                    jump.condition:=inverse_cond(jump.condition);
+                end;
+              current_asmdata.getjumplabel(lab);
+              JumpLabel(jump).decrefs;
+              lab.increfs;
+              jump.oper[jump.ops-1]^.ref^.symbol:=lab;
+              hp:=exits[j].code[exits[j].count];
+              next:=tai_label.create(lab);
+              asml.insertafter(next,hp);
+              hp:=next;
+              defined:=regs;
+              for entrycount:=1 to exits[j].count do
+                begin
+                  next:=CopyInstruction(exits[j].code[entrycount],entrycount=exits[j].count,defined);
+                  asml.insertafter(next,hp);
+                  hp:=next;
+                end;
+              inc(j);
+            end;
+        end;
+
+      { the values that are still needed }
+      hp:=last;
+      for rt:=low(validregs.saved) to high(validregs.saved) do
+        for sr:=RS_X0 to RS_X30 do
+          if sr in validregs.saved[rt] then
+            begin
+              if rt=R_INTREGISTER then
+                next:=taicpu.op_reg_reg(A_MOV,
+                  newreg(rt,sr,R_SUBWHOLE),newreg(rt,replacement[rt,sr],R_SUBWHOLE))
+              else
+                next:=taicpu.op_reg_reg(A_FMOV,
+                  newreg(rt,sr,R_SUBMMD),newreg(rt,replacement[rt,sr],R_SUBMMD));
+              asml.insertafter(next,hp);
+              hp:=next;
+            end;
+
+      { go on after the last exit }
+      if exits[exitcount].inverted then
+        lab:=JumpLabel(exits[exitcount].jump)
+      else
+        begin
+          current_asmdata.getjumplabel(lab);
+          asml.insertbefore(tai_label.create(lab),continueat);
+        end;
+      jump:=taicpu.op_sym(A_B,lab);
+      jump.is_jmp:=true;
+      asml.insertafter(jump,hp);
+      DebugMsg(SPeepholeOptimization + 'Exit before frame done', jump);
+      { usually only the code that has been copied }
+      hp:=tai(jump.next);
+      while assigned(hp) and
+        not((hp.typ=ait_label) and tai_label(hp).labsym.is_used) and
+        ((hp.typ=ait_instruction) or IsIgnored(hp)) do
+        begin
+          next:=tai(hp.next);
+          if hp.typ=ait_instruction then
+            begin
+              if assigned(JumpLabel(hp)) then
+                JumpLabel(hp).decrefs;
+              asml.remove(hp);
+              hp.free;
+            end;
+          hp:=next;
+        end;
+      if assigned(hp) and (hp.typ=ait_label) and
+        FindLabel(lab,hp) then
+        begin
+          lab.decrefs;
+          asml.remove(jump);
+          jump.free;
+        end;
+    end;
+
+
+  procedure TCpuAsmOptimizer.PostPeepHoleOpts;
+    begin
+      inherited PostPeepHoleOpts;
+      MoveExitsBeforeFrame;
     end;
 
 
