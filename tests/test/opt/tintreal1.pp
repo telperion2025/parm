@@ -4,6 +4,7 @@
 
 {$mode objfpc}
 {$r-,q-}
+{$minfpconstprec 64}
 
 function sums(n: longint): double;
   var

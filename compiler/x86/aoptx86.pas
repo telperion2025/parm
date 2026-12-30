@@ -195,6 +195,9 @@ unit aoptx86;
 
         class function IsExitCode(p : tai) : boolean; static;
         class function isFoldableArithOp(hp1 : taicpu; reg : tregister) : boolean; static;
+        { returns true, if the instruction hp1 changing a register loaded by ALoad gives the same lower
+          bits when it's changed to work with NewSize, the size of the operand loaded by ALoad }
+        class function ArithmeticOpSizeReducible(const ALoad, hp1: taicpu; const NewSize: topsize): boolean; static;
         class procedure ChangeArithmeticOpSize(const p: taicpu; const NewSize: topsize); static;
         class function IsShrMovZFoldable(shr_size, movz_size: topsize; Shift: TCGInt): Boolean; static;
         procedure RemoveLastDeallocForFuncRes(p : tai);
@@ -2420,6 +2423,38 @@ unit aoptx86;
             isFoldableArithOp :=
               (taicpu(hp1).oper[0]^.typ = top_reg) and
               (taicpu(hp1).oper[0]^.reg = reg);
+          else
+            ;
+        end;
+      end;
+
+
+    class function TX86AsmOptimizer.ArithmeticOpSizeReducible(const ALoad, hp1: taicpu; const NewSize: topsize): boolean;
+      begin
+        Result:=True;
+        if not(hp1.opcode in [A_SHL,A_SAL,A_SHR,A_SAR]) or
+          (topsize2memsize[hp1.opsize]<=topsize2memsize[NewSize]) then
+          Exit;
+{$ifdef x86_64}
+        { a 64 bit shift uses six bits of the shift count, all others five }
+        if (hp1.opsize=S_Q) and
+          ((hp1.oper[0]^.typ<>top_const) or ((hp1.oper[0]^.val and 63)>31)) then
+          Exit(False);
+{$endif x86_64}
+        { a shift to the right moves the upper bits of the register into the result }
+        case hp1.opcode of
+          A_SHR:
+            Result:=(ALoad.opcode=A_MOVZX)
+{$ifdef x86_64}
+              or ((ALoad.opcode=A_MOV) and (ALoad.opsize=S_L) and (NewSize=S_L))
+{$endif x86_64}
+              ;
+          A_SAR:
+            Result:=(ALoad.opcode=A_MOVSX)
+{$ifdef x86_64}
+              or (ALoad.opcode=A_MOVSXD)
+{$endif x86_64}
+              ;
           else
             ;
         end;
@@ -5727,7 +5762,8 @@ unit aoptx86;
           ) then
           begin
             if OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
-              (taicpu(hp2).oper[0]^.typ=top_reg) then
+              (taicpu(hp2).oper[0]^.typ=top_reg) and
+              ArithmeticOpSizeReducible(taicpu(p),taicpu(hp1),taicpu(hp2).opsize) then
               { change   movsX/movzX    reg/ref, reg2
                          add/sub/or/... reg3/$const, reg2
                          mov            reg2 reg/ref
@@ -16138,6 +16174,7 @@ unit aoptx86;
           OpsEqual(taicpu(hp2).oper[1]^,taicpu(p).oper[0]^) and
           ((taicpu(p).opsize in [S_BW,S_BL]) and (taicpu(hp2).opsize=S_B) or
            (taicpu(p).opsize in [S_WL]) and (taicpu(hp2).opsize=S_W)) and
+          ArithmeticOpSizeReducible(taicpu(p),taicpu(hp1),taicpu(hp2).opsize) and
 {$ifdef i386}
            { not all registers have byte size sub registers on i386 }
            ((taicpu(hp2).opsize<>S_B) or (getsupreg(taicpu(hp1).oper[0]^.reg) in [RS_EAX, RS_EBX, RS_ECX, RS_EDX])) and
