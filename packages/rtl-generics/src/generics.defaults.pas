@@ -1096,9 +1096,11 @@ function _LookupVtableInfoEx(AGInterface: TDefaultGenericInterface; ATypeInfo: P
 function _LookupRecordComparer(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
   AFactory: THashFactoryClass): Pointer;
 { Whether AComparer (an IEqualityComparer<T>) does for values of this type exactly what comparing them with =
-  and hashing them with xxHash32 does, so that a collection can do that itself. The type can be an integer or
-  pointer type of 4 or 8 bytes, AnsiString or UnicodeString. }
+  and hashing them with mORMotHasher and the initial value 0 does, so that a collection can do that itself. The
+  type can be an integer or pointer type of 4 or 8 bytes, AnsiString or UnicodeString. }
 function _ComparesPlainValues(AComparer: Pointer; ATypeInfo: PTypeInfo; ASize: SizeInt): Boolean;
+{ Whether mORMotHasher calculates the same as xxHash32 }
+function _HashesWithxxHash32: Boolean;
 
 type
   { Supplies the default comparer of a record type, or nil to keep comparing the record's bytes. The answer
@@ -3628,10 +3630,14 @@ begin
   Result := Assigned(ATypeInfo)
     and (ATypeInfo^.Kind in [tkInteger, tkInt64, tkQWord, tkPointer, tkAString, tkUString])
     and ((ASize = SizeOf(UInt32)) or (ASize = SizeOf(UInt64)))
-    and ((CodePointer(@mORMotHasher) = CodePointer(@xxHash32Pascal))
-      or (CodePointer(@mORMotHasher) = CodePointer(@xxHash32)))
     and ((AComparer = _LookupVtableInfoEx(giEqualityComparer, ATypeInfo, ASize, TDefaultHashFactory))
       or (AComparer = _LookupVtableInfo(giEqualityComparer, ATypeInfo, ASize)));
+end;
+
+function _HashesWithxxHash32: Boolean;
+begin
+  Result := (CodePointer(@mORMotHasher) = CodePointer(@xxHash32Pascal))
+    or (CodePointer(@mORMotHasher) = CodePointer(@xxHash32));
 end;
 
 function _LookupVtableInfoEx(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
