@@ -2432,7 +2432,7 @@ unit aoptx86;
     class function TX86AsmOptimizer.ArithmeticOpSizeReducible(const ALoad, hp1: taicpu; const NewSize: topsize): boolean;
       begin
         Result:=True;
-        if not(hp1.opcode in [A_SHL,A_SAL,A_SHR,A_SAR]) or
+        if ((hp1.opcode<>A_SHL) and (hp1.opcode<>A_SAL) and (hp1.opcode<>A_SHR) and (hp1.opcode<>A_SAR)) or
           (topsize2memsize[hp1.opsize]<=topsize2memsize[NewSize]) then
           Exit;
 {$ifdef x86_64}
