@@ -425,6 +425,47 @@ interface
       label
         DefaultDiv;
 
+        { Divides hreg1 by the largest power of two that divides d, and returns
+          the register with the result and the values needed to divide it by the
+          remaining factor. Because the upper bits of the result are zero, the
+          magic number always fits a register, so no addition with overflow is
+          needed. }
+        function ShiftedNumerator(out magic: aword; out shift: byte): tregister;
+          var
+            factor,rest: aword;
+            count,i: longint;
+          begin
+            factor:=d;
+            count:=0;
+            while not odd(factor) do
+              begin
+                factor:=factor shr 1;
+                inc(count);
+              end;
+            shift:=0;
+            while (factor shr shift)>1 do
+              inc(shift);
+            { magic = 2**(size+shift) div factor + 1 }
+            rest:=aword(1) shl shift;
+            magic:=0;
+            for i:=1 to resultdef.size*8 do
+              begin
+                magic:=magic shl 1;
+                if rest>=factor-rest then
+                  begin
+                    rest:=rest-(factor-rest);
+                    magic:=magic or 1;
+                  end
+                else
+                  rest:=rest shl 1;
+              end;
+            inc(magic);
+
+            result:=cg.getintregister(current_asmdata.CurrAsmList,cgsize);
+            emit_reg_reg(A_MOV,opsize,hreg1,result);
+            emit_const_reg(A_SHR,opsize,count,result);
+          end;
+
 {$ifndef i8086}
         procedure DoBMI2ReciprocalDivision;
           var
@@ -521,11 +562,18 @@ interface
                 if (s = 0) and m_add then
                   InternalError(2021090204);
 
+                hreg3:=hreg1;
+                if m_add and not(odd(d)) then
+                  begin
+                    hreg3:=ShiftedNumerator(m,s);
+                    m_add:=false;
+                  end;
+
                 cg.getcpuregister(current_asmdata.CurrAsmList, regd);
                 emit_const_reg(A_MOV, opsize, aint(m), regd);
                 hreg2 := cg.getintregister(current_asmdata.CurrAsmList, cgsize);
                 cg.ungetcpuregister(current_asmdata.CurrAsmList, regd);
-                emit_reg_reg_reg(A_MULX, opsize, hreg1, hreg2, hreg2);
+                emit_reg_reg_reg(A_MULX, opsize, hreg3, hreg2, hreg2);
 
                 if m_add then
                   begin
@@ -671,10 +719,17 @@ interface
                 if (s = 0) and m_add then
                   InternalError(2021090202);
 
+                hreg3:=hreg1;
+                if m_add and not(odd(d)) then
+                  begin
+                    hreg3:=ShiftedNumerator(m,s);
+                    m_add:=false;
+                  end;
+
                 cg.getcpuregister(current_asmdata.CurrAsmList,rega);
                 emit_const_reg(A_MOV,opsize,aint(m),rega);
                 cg.getcpuregister(current_asmdata.CurrAsmList,regd);
-                emit_reg(A_MUL,opsize,hreg1);
+                emit_reg(A_MUL,opsize,hreg3);
                 cg.ungetcpuregister(current_asmdata.CurrAsmList,rega);
                 if DoMod then
                   begin
