@@ -865,7 +865,9 @@ unit optpair;
             else
               begin
                 h:=nil;
-                if node_complexity(n1)>1 then
+                { constants are loaded before the loop }
+                if (node_complexity(n1)>1) and
+                   (n1.nodetype<>realconstn) then
                   inc(gain);
               end;
             exit(newop(po_splat,newparam(h),0,0));
@@ -1191,7 +1193,9 @@ unit optpair;
                   value:=low(longint)
                 else
                   value:=total;
-                if value>best then
+                { a pair that saves nothing would only make the results available
+                  later, because of the time it takes to combine and separate them }
+                if value>=best then
                   begin
                     best:=value;
                     changed:=true;

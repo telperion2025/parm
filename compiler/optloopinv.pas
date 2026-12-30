@@ -434,6 +434,7 @@ unit optloopinv;
     procedure tloopinfo.checknode(n: tnode);
       var
         i: longint;
+        para: tcallparanode;
         opsize: asizeint;
       begin
         case n.nodetype of
@@ -508,6 +509,15 @@ unit optloopinv;
                       tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                       useconst(tcallparanode(tinlinenode(n).left).left);
                 end;
+              end
+            else if tinlinenode(n).inlinenumber=in_pair_x then
+              begin
+                para:=tcallparanode(tinlinenode(n).left);
+                while assigned(para) do
+                  begin
+                    usereal(para.left);
+                    para:=tcallparanode(para.right);
+                  end;
               end;
           addn,subn,muln,andn,orn,xorn:
             begin
@@ -634,6 +644,7 @@ unit optloopinv;
         arrdef: tarraydef;
         nflags: tnodeflags;
         opsize: asizeint;
+        para: tcallparanode;
       begin
         result:=fen_false;
         info:=ploopinfo(arg);
@@ -688,6 +699,15 @@ unit optloopinv;
                 if is_expensive_const(orn,tcallparanode(tinlinenode(n).left).left,
                       tcallparanode(tcallparanode(tinlinenode(n).left).right).left.resultdef.size) then
                   info^.replaceconst(tcallparanode(tinlinenode(n).left).left);
+              in_pair_x:
+                begin
+                  para:=tcallparanode(tinlinenode(n).left);
+                  while assigned(para) do
+                    begin
+                      info^.replacereal(para.left);
+                      para:=tcallparanode(para.right);
+                    end;
+                end;
               else
                 ;
             end;
