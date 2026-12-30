@@ -576,19 +576,22 @@ implementation
               begin
                  if hdef=nil then
                    hdef:=def;
-                 if (tenumdef(def).max>=constsethi) then
-                   constsethi:=tenumdef(def).max;
-                 if (tenumdef(def).min<=constsetlo) then
-                   constsetlo:=tenumdef(def).min;
+                 elemhi:=tenumdef(def).max;
+                 elemlo:=tenumdef(def).min;
                  { for constant set elements, delphi allows the usage of elements of enumerations which
-                   have value>255 if there is no element with a value > 255 used }
-                 if (maybetruncenumrange) then
+                   have value>255 if there is no element with a value > 255 used. The elements that
+                   have been added already must be kept }
+                 if maybetruncenumrange then
                    begin
-                    if constsethi>255 then
-                      constsethi:=255;
-                    if constsetlo<0 then
-                      constsetlo:=0;
+                    if elemhi>255 then
+                      elemhi:=255;
+                    if elemlo<0 then
+                      elemlo:=0;
                    end;
+                 if elemhi>=constsethi then
+                   constsethi:=elemhi;
+                 if elemlo<=constsetlo then
+                   constsetlo:=elemlo;
               end;
           end;
 
