@@ -85,6 +85,11 @@ unit procinfo;
           }
           flags : tprocinfoflags;
 
+          { the only label is the one at the start of a routine whose recursive
+            calls have been replaced by jumps: variables, except for parameters,
+            have no value there }
+          only_tail_label : boolean;
+
           { register used as frame pointer }
           framepointer : tregister;
 

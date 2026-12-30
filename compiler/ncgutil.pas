@@ -656,7 +656,9 @@ implementation
               usedef:=sym.vardef;
             gen_alloc_regloc(list,sym.initialloc,usedef);
           end;
-        if (pi_has_label in current_procinfo.flags) then
+        if (pi_has_label in current_procinfo.flags) and
+           ((sym.typ=paravarsym) or
+            not current_procinfo.only_tail_label) then
           begin
             { Allocate register already, to prevent first allocation to be
               inside a loop }
@@ -1044,7 +1046,9 @@ implementation
                       in the parent procedures }
                     case localloc.loc of
                       LOC_CREGISTER :
-                        if (pi_has_label in current_procinfo.flags) then
+                        if (pi_has_label in current_procinfo.flags) and
+                           ((sym.typ=paravarsym) or
+                            not current_procinfo.only_tail_label) then
 {$if defined(cpu64bitalu)}
                           if localloc.size in [OS_128,OS_S128] then
                             begin
@@ -1106,7 +1110,9 @@ implementation
                       LOC_CFPUREGISTER,
                       LOC_CMMREGISTER,
                       LOC_CMMXREGISTER:
-                        if (pi_has_label in current_procinfo.flags) then
+                        if (pi_has_label in current_procinfo.flags) and
+                           ((sym.typ=paravarsym) or
+                            not current_procinfo.only_tail_label) then
                           cg.a_reg_sync(list,localloc.register);
                       LOC_REFERENCE :
                         begin

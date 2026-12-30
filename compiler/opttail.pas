@@ -33,12 +33,181 @@ unit opttail;
   implementation
 
     uses
-      globtype,
-      symconst,symsym,
+      globtype,globals,constexp,
+      symconst,symbase,symtype,symsym,
       defcmp,defutil,
-      nutils,nbas,nflw,ncal,nld,ncnv,nmem,
+      nutils,nbas,nflw,ncal,nld,ncnv,nmem,nadd,ncon,ninl,compinnr,
       pass_1,
+      procinfo,
       paramgr;
+
+    { A function that adds something to the result of the recursive call
+
+        result:=x+f(y);
+
+      isn't tail recursive, but the additions can be done in any order, so the
+      sum can be collected in a variable:
+
+          sum:=0;
+        start:
+          ...
+          sum:=sum+x;
+          parameter:=y;
+          goto start;
+          ...
+          result:=result+sum;
+
+      The same is possible with multiplications. }
+    type
+      paccumulator = ^taccumulator;
+      taccumulator = record
+        { is it allowed in this function? }
+        possible: boolean;
+        { the function doesn't change anything except for its own variables }
+        readonly: boolean;
+        { addn, muln or nothingn if nothing has been found yet }
+        op: tnodetype;
+        def: tdef;
+        temp: ttempcreatenode;
+        funcretsym: tsym;
+        ressize: asizeint;
+      end;
+
+
+    { expressions that have the same value before and after the recursive call }
+    function is_not_simple(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        result:=fen_false;
+        case n.nodetype of
+          ordconstn,
+          typeconvn,
+          addn,subn,muln:
+            ;
+          loadn:
+            if not(tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) or
+               assigned(tloadnode(n).left) then
+              result:=fen_norecurse_true;
+          else
+            result:=fen_norecurse_true;
+        end;
+      end;
+
+
+    function is_call(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        if n.nodetype=calln then
+          result:=fen_norecurse_true
+        else
+          result:=fen_false;
+      end;
+
+
+    { can the node change something other than the variables of the function p? }
+    function may_change_memory(var n: tnode; arg: pointer): foreachnoderesult;
+
+      function is_own_variable(n: tnode): boolean;
+        begin
+          while (n.nodetype=typeconvn) and
+                (ttypeconvnode(n).convtype in [tc_equal,tc_int_2_int]) do
+            n:=ttypeconvnode(n).left;
+          result:=(n.nodetype=temprefn) or
+            ((n.nodetype=loadn) and
+             (tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) and
+             not assigned(tloadnode(n).left));
+        end;
+
+      begin
+        result:=fen_false;
+        case n.nodetype of
+          blockn,statementn,nothingn,ifn,whilerepeatn,forn,casen,exitn,breakn,continuen,
+          tempcreaten,temprefn,tempdeleten,
+          ordconstn,pointerconstn,niln,loadn,typeconvn,callparan,
+          derefn,subscriptn,vecn,
+          addn,subn,muln,divn,modn,andn,orn,xorn,notn,unaryminusn,shln,shrn,
+          equaln,unequaln,ltn,lten,gtn,gten:
+            ;
+          calln:
+            if tcallnode(n).procdefinition<>tdef(arg) then
+              result:=fen_norecurse_true;
+          assignn:
+            if not is_own_variable(tassignmentnode(n).left) then
+              result:=fen_norecurse_true;
+          inlinen:
+            case tinlinenode(n).inlinenumber of
+              in_inc_x,in_dec_x:
+                if not is_own_variable(tcallparanode(tinlinenode(n).left).left) then
+                  result:=fen_norecurse_true;
+              in_ord_x,in_succ_x,in_pred_x,in_lo_word,in_hi_word,in_lo_long,in_hi_long:
+                ;
+              else
+                result:=fen_norecurse_true;
+            end;
+          else
+            result:=fen_norecurse_true;
+        end;
+      end;
+
+
+    { calculates with the sum or product, overflows don't matter }
+    function accumulate(const acc: taccumulator; dest: tnode; destdef: tdef; value: tnode): tnode;
+      var
+        oldswitches: tlocalswitches;
+      begin
+        oldswitches:=current_settings.localswitches;
+        current_settings.localswitches:=oldswitches-[cs_check_overflow,cs_check_range];
+        result:=cassignmentnode.create_internal(dest,
+          ctypeconvnode.create_internal(
+            caddnode.create_internal(acc.op,
+              ctemprefnode.create(acc.temp),
+              ctypeconvnode.create_internal(value,acc.def)),
+            destdef));
+        do_firstpass(result);
+        current_settings.localswitches:=oldswitches;
+      end;
+
+
+    function add_before_exit(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        acc: paccumulator;
+        statements: tstatementnode;
+        block: tnode;
+      begin
+        result:=fen_false;
+        if n.nodetype<>exitn then
+          exit;
+        acc:=paccumulator(arg);
+        block:=internalstatements(statements);
+        addstatement(statements,accumulate(acc^,
+          cloadnode.create(acc^.funcretsym,acc^.funcretsym.owner),
+          tabstractvarsym(acc^.funcretsym).vardef,
+          cloadnode.create(acc^.funcretsym,acc^.funcretsym.owner)));
+        addstatement(statements,n);
+        n:=block;
+        do_firstpass(n);
+        result:=fen_norecurse_true;
+      end;
+
+
+    { can the address of a variable be used by the recursive call? }
+    function has_shared_variables(st: tsymtable): boolean;
+      var
+        i: longint;
+        sym: tsym;
+      begin
+        result:=true;
+        for i:=0 to st.symlist.count-1 do
+          begin
+            sym:=tsym(st.symlist[i]);
+            if (sym.typ in [localvarsym,paravarsym]) and
+               (tabstractvarsym(sym).addr_taken or
+                tabstractvarsym(sym).different_scope or
+                is_managed_type(tabstractvarsym(sym).vardef) or
+                ((sym.typ=paravarsym) and
+                 not(tparavarsym(sym).varspez in [vs_value,vs_const]))) then
+              exit;
+          end;
+        result:=false;
+      end;
 
     function is_no_temp_cleanup(var n: tnode; arg: pointer): foreachnoderesult;
       begin
@@ -53,11 +222,14 @@ unit opttail;
 
       var
         labelnode : tlabelnode;
+        acc : taccumulator;
 
-      function find_and_replace_tailcalls(var n : tnode) : boolean;
+      { n is a statement; tail is true if nothing is executed after it }
+      function find_and_replace_tailcalls(var n : tnode;tail : boolean) : boolean;
 
         var
           usedcallnode : tcallnode;
+          splitcall : tnode;
 
         function has_copyback_paras(call: tcallnode): boolean;
           var
@@ -100,10 +272,95 @@ unit opttail;
               ((n.nodetype=typeconvn) and (ttypeconvnode(n).convtype=tc_equal) and is_resultassignment(ttypeconvnode(n).left));
           end;
 
+        { looks for a recursive call in the sum or product n that can be made
+          after everything else has been calculated }
+        function find_call_in_expression(var n : tnode;op : tnodetype) : pnode;
+          { is the value of the other operand the same after the recursive call? }
+          function independent(other : tnode) : boolean;
+            begin
+              result:=acc.readonly or
+                not foreachnodestatic(other,@is_not_simple,nil);
+            end;
+
+          begin
+            result:=nil;
+            if is_optimizable_recursivecall(n) then
+              begin
+                result:=@n;
+                exit;
+              end;
+            usedcallnode:=nil;
+            if not is_integer(n.resultdef) or
+               (n.resultdef.size<acc.ressize) or
+               (n.localswitches*[cs_check_overflow,cs_check_range]<>[]) then
+              exit;
+            if n.nodetype=typeconvn then
+              begin
+                if (ttypeconvnode(n).convtype in [tc_equal,tc_int_2_int]) and
+                   is_integer(ttypeconvnode(n).left.resultdef) then
+                  result:=find_call_in_expression(ttypeconvnode(n).left,op);
+              end
+            else if n.nodetype=op then
+              begin
+                { If only one operand contains a call, the code generator
+                  calculates that one first. The language doesn't define an
+                  order, but don't change it }
+                if independent(tbinarynode(n).left) or
+                   foreachnodestatic(tbinarynode(n).left,@is_call,nil) then
+                  result:=find_call_in_expression(tbinarynode(n).right,op);
+                if not assigned(result) and
+                   independent(tbinarynode(n).right) then
+                  result:=find_call_in_expression(tbinarynode(n).left,op);
+              end
+            else if (n.nodetype=subn) and
+               (op=addn) and
+               independent(tbinarynode(n).right) then
+              result:=find_call_in_expression(tbinarynode(n).left,op);
+          end;
+
+        { If the expression that is assigned to the result contains the recursive
+          call, returns the statement that adds the rest of it to the sum }
+        function split_expression(var n : tnode) : tnode;
+          var
+            callnode : pnode;
+            op : tnodetype;
+            replacement : tnode;
+          begin
+            result:=nil;
+            if not acc.possible then
+              exit;
+            op:=addn;
+            callnode:=nil;
+            if acc.op in [addn,nothingn] then
+              callnode:=find_call_in_expression(n,addn);
+            if not assigned(callnode) and
+               (acc.op in [muln,nothingn]) then
+              begin
+                op:=muln;
+                callnode:=find_call_in_expression(n,muln);
+              end;
+            if not assigned(callnode) then
+              exit;
+            if not assigned(acc.temp) then
+              begin
+                acc.op:=op;
+                acc.temp:=ctempcreatenode.create(acc.def,acc.def.size,tt_persistent,true);
+              end;
+            { the call is still needed for its parameters }
+            replacement:=cordconstnode.create(ord(op=muln),callnode^.resultdef,false);
+            do_firstpass(replacement);
+            splitcall:=callnode^;
+            callnode^:=replacement;
+            result:=accumulate(acc,ctemprefnode.create(acc.temp),acc.def,n);
+            n:=nil;
+          end;
+
         var
           calcnodes,
           copynodes,
+          accnode,
           hp : tnode;
+          next : tnode;
           nodes,
           calcstatements,
           copystatements : tstatementnode;
@@ -118,24 +375,46 @@ unit opttail;
           if n=nil then
             exit;
           usedcallnode:=nil;
+          splitcall:=nil;
+          accnode:=nil;
           case n.nodetype of
             statementn:
               begin
                 hp:=n;
-                { search last node }
-                while assigned(tstatementnode(hp).right) do
-                  hp:=tstatementnode(hp).right;
-                result:=find_and_replace_tailcalls(tstatementnode(hp).left);
+                while assigned(hp) do
+                  begin
+                    next:=tstatementnode(hp).right;
+                    { avoid short bool eval here }
+                    if assigned(next) then
+                      { "exit" may follow }
+                      result:=find_and_replace_tailcalls(tstatementnode(hp).left,
+                        assigned(tstatementnode(next).left) and
+                        (tstatementnode(next).left.nodetype=exitn)) or result
+                    else
+                      result:=find_and_replace_tailcalls(tstatementnode(hp).left,tail) or result;
+                    hp:=next;
+                  end;
               end;
             ifn:
               begin
-                result:=find_and_replace_tailcalls(tifnode(n).right);
+                result:=find_and_replace_tailcalls(tifnode(n).right,tail);
                 { avoid short bool eval here }
-                result:=find_and_replace_tailcalls(tifnode(n).t1) or result;
+                result:=find_and_replace_tailcalls(tifnode(n).t1,tail) or result;
               end;
             calln,
             assignn:
               begin
+                if not tail then
+                  exit;
+                if (n.nodetype=assignn) and
+                   is_resultassignment(tbinarynode(n).left) and
+                   not is_optimizable_recursivecall(tbinarynode(n).right) then
+                  begin
+                    accnode:=split_expression(tbinarynode(n).right);
+                    { the assignment is only used to free the call afterwards }
+                    if assigned(accnode) then
+                      tbinarynode(n).right:=splitcall;
+                  end;
                 if ((n.nodetype=calln) and is_optimizable_recursivecall(n) and is_void(n.resultdef)) or
                    ((n.nodetype=assignn) and is_resultassignment(tbinarynode(n).left) and
                    is_optimizable_recursivecall(tbinarynode(n).right)) then
@@ -214,6 +493,8 @@ unit opttail;
                         usedcallnode.callinitblock:=nil;
                       end;
 
+                    if assigned(accnode) then
+                      addstatement(nodes,accnode);
                     addstatement(nodes,calcnodes);
                     addstatement(nodes,copynodes);
 
@@ -237,7 +518,7 @@ unit opttail;
                   end;
               end;
             blockn:
-              result:=find_and_replace_tailcalls(tblocknode(n).left);
+              result:=find_and_replace_tailcalls(tblocknode(n).left,tail);
             else
               ;
           end;
@@ -302,9 +583,39 @@ unit opttail;
               end;
 {$endif fix_opttail}
 
+        if not(pi_has_label in current_procinfo.flags) then
+          current_procinfo.only_tail_label:=true;
         labelsym:=clabelsym.create('$opttail');
         labelnode:=clabelnode.create(cnothingnode.create,labelsym);
-        if find_and_replace_tailcalls(n) then
+        fillchar(acc,sizeof(acc),0);
+        acc.op:=nothingn;
+{$ifndef llvm}
+        if assigned(p.funcretsym) and
+           (p.funcretsym.typ=localvarsym) and
+           is_integer(p.returndef) and
+           (p.returndef.size in [1,2,4,8]) and
+           equal_defs(tabstractvarsym(p.funcretsym).vardef,p.returndef) and
+           not p.is_generic and
+           not current_procinfo.has_nestedprocs and
+           (current_procinfo.flags*[pi_has_assembler_block,pi_uses_exceptions,pi_has_interproclabel,
+             pi_is_assembler,pi_has_label,pi_needs_implicit_finally,pi_has_implicit_finally]=[]) and
+           not has_shared_variables(p.localst) and
+           not has_shared_variables(p.parast) then
+          begin
+            acc.possible:=true;
+            acc.readonly:=not foreachnodestatic(n,@may_change_memory,p);
+            acc.funcretsym:=p.funcretsym;
+            acc.ressize:=p.returndef.size;
+            case acc.ressize of
+              1: acc.def:=u8inttype;
+              2: acc.def:=u16inttype;
+              4: acc.def:=u32inttype;
+              else
+                acc.def:=u64inttype;
+            end;
+          end;
+{$endif llvm}
+        if find_and_replace_tailcalls(n,true) then
           begin
 {$ifdef debug_opttail}
         writeln('====================================================================================');
@@ -315,8 +626,25 @@ unit opttail;
 {$endif debug_opttail}
             oldnodes:=n;
             n:=internalstatements(s);
+            if assigned(acc.temp) then
+              begin
+                foreachnodestatic(pm_postprocess,oldnodes,@add_before_exit,@acc);
+                addstatement(s,acc.temp);
+                addstatement(s,cassignmentnode.create_internal(
+                  ctemprefnode.create(acc.temp),
+                  cordconstnode.create(ord(acc.op=muln),acc.def,false)));
+              end;
             addstatement(s,labelnode);
             addstatement(s,oldnodes);
+            if assigned(acc.temp) then
+              begin
+                addstatement(s,accumulate(acc,
+                  cloadnode.create(acc.funcretsym,acc.funcretsym.owner),
+                  tabstractvarsym(acc.funcretsym).vardef,
+                  cloadnode.create(acc.funcretsym,acc.funcretsym.owner)));
+                addstatement(s,ctempdeletenode.create_normal_temp(acc.temp));
+                do_firstpass(n);
+              end;
 {$ifdef debug_opttail}
         writeln('====================================================================================');
         write('Tail call replaced by: ');

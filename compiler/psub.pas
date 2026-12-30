@@ -1319,7 +1319,7 @@ implementation
            if (cs_opt_loopstrength in current_settings.optimizerswitches)
              { our induction variable strength reduction doesn't like
                for loops with more than one entry }
-             and not(pi_has_label in flags) then
+             and (not(pi_has_label in flags) or only_tail_label) then
              begin
                RedoDFA:=OptimizeInductionVariables(code,@give_life_warnings);
              end;
