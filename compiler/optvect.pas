@@ -67,7 +67,11 @@ unit optvect;
 
     const
       { vector registers of 16 bytes a plan may use }
+{$ifdef x86_64}
+      vec_max_regs = 12;
+{$else x86_64}
       vec_max_regs = 24;
+{$endif x86_64}
       vec_max_regs_per_value = 16;
 
     type
@@ -109,6 +113,8 @@ unit optvect;
         signed : boolean;
         isfloat : boolean;
         live : boolean;
+        { not every iteration needs the result }
+        conditional : boolean;
         a,b,c : longint;
         param : longint;
         imm : int64;
@@ -127,6 +133,8 @@ unit optvect;
         count : longint;
         { the loop counts down }
         backward : boolean;
+        { all values of the counter fit a signed 32 bit integer }
+        smallcounter : boolean;
         { parameters: number of iterations, start value of the counter, pointers, splats, reductions }
         pointercount : longint;
         { bytes a pointer advances per iteration }
@@ -153,6 +161,8 @@ unit optvect;
       tvecloopnode = class(tinlinenode)
         plan : tvecplan;
         constructor create_plan(aplan : tvecplan;params : tnode);virtual;
+        { can the cpu calculate value v? }
+        class function supports(aplan : tvecplan;v : longint) : boolean;virtual;
         destructor destroy;override;
         function dogetcopy : tnode;override;
         function docompare(p : tnode) : boolean;override;
@@ -227,6 +237,7 @@ unit optvect;
         result.values:=copy(values);
         result.count:=count;
         result.backward:=backward;
+        result.smallcounter:=smallcounter;
         result.pointercount:=pointercount;
         result.pointersize:=copy(pointersize);
         result.mainlanes:=mainlanes;
@@ -456,6 +467,13 @@ unit optvect;
         for i:=0 to count-1 do
           if values[i].live then
             begin
+              if not cvecloopnode.supports(self,i) then
+                exit;
+{$ifdef x86_64}
+              { operations with lanes that aren't used could raise exceptions }
+              if values[i].op in [vo_fadd..vo_fdiv,vo_fext,vo_ftrunc,vo_fcmpeq..vo_fcmpge] then
+                restlanes:=max(restlanes,16 div min(longint(values[i].size),longint(values[values[i].a].size)));
+{$endif x86_64}
               if not(values[i].op in [vo_const,vo_splat]) then
                 maxsize:=max(maxsize,longint(values[i].size));
               case values[i].op of
@@ -497,6 +515,12 @@ unit optvect;
       begin
         inherited createintern(in_vectorloop_x,false,params);
         plan:=aplan;
+      end;
+
+
+    class function tvecloopnode.supports(aplan : tvecplan;v : longint) : boolean;
+      begin
+        result:=true;
       end;
 
 
@@ -908,6 +932,7 @@ unit optvect;
             counterrange.low:=tordconstnode(n.t1).value
           else
             counterrange.high:=tordconstnode(n.t1).value;
+        plan.smallcounter:=(counterrange.low>=low(longint)) and (counterrange.high<=high(longint));
         failed:=false;
         inbranch:=false;
         arrays:=nil;
@@ -961,11 +986,16 @@ unit optvect;
              (plan.values[i].a=a) and (plan.values[i].b=b) and (plan.values[i].c=c) and
              (plan.values[i].imm=imm) and (plan.values[i].signed=signed) and
              (plan.values[i].isfloat=isfloat) then
-            exit(i);
+            begin
+              if not inbranch then
+                plan.values[i].conditional:=false;
+              exit(i);
+            end;
         result:=plan.add(op,size,a,b,c);
         plan.values[result].imm:=imm;
         plan.values[result].signed:=signed;
         plan.values[result].isfloat:=isfloat;
+        plan.values[result].conditional:=inbranch;
       end;
 
 

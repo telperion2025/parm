@@ -132,6 +132,8 @@ implementation
                    current_asmdata.getdatalabel(l1);
                    current_asmdata.getjumplabel(l2);
 
+                   clear_int_to_real_result;
+
                    { Get sign bit }
                    if not(left.location.loc in [LOC_REGISTER,LOC_REFERENCE]) then
                      hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false);
