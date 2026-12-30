@@ -9165,7 +9165,14 @@ unit aoptx86;
                     LimitSize := taicpu(hp1).opsize;
 
                   if taicpu(hp1).opcode = A_SHR then
-                    Inc(Shift, taicpu(hp1).oper[0]^.val)
+                    begin
+                      { A smaller SHR drops the upper bits before it shifts, so
+                        they must have been cleared by the previous ones already }
+                      if Shift < topsize2memsize[taicpu(p).opsize] - topsize2memsize[LimitSize] then
+                        Exit;
+
+                      Inc(Shift, taicpu(hp1).oper[0]^.val);
+                    end
                   else
                     begin
                       Dec(Shift, taicpu(hp1).oper[0]^.val);
