@@ -39,6 +39,9 @@ interface
         function getpair : tregister;
         function vector(r : tregister) : tregister;
         function element(r : tregister) : tregister;
+        function element2(r : tregister) : tregister;
+        { the number that a splat consists of }
+        function splatted(nr : longint) : tregister;
         { operand of a multiplication: the splats don't need a register }
         function factor(nr : longint) : tregister;
         procedure move(dest,source : tregister);
@@ -81,10 +84,28 @@ implementation
       end;
 
 
+    { the second number, see rgcpu }
+    function taarch64pairnode.element2(r : tregister) : tregister;
+      begin
+        result:=r;
+        setsubreg(result,R_SUBMMH1);
+        has_element_operands:=true;
+      end;
+
+
+    function taarch64pairnode.splatted(nr : longint) : tregister;
+      begin
+        if ops[nr].kind=po_splat2 then
+          result:=element2(params[ops[nr].a])
+        else
+          result:=element(params[ops[nr].a]);
+      end;
+
+
     function taarch64pairnode.factor(nr : longint) : tregister;
       begin
-        if ops[nr].kind=po_splat then
-          result:=element(params[ops[nr].a])
+        if ops[nr].kind in po_splats then
+          result:=splatted(nr)
         else
           result:=vector(regs[nr]);
       end;
@@ -104,10 +125,10 @@ implementation
     { a register with the same number twice }
     procedure taarch64pairnode.splat(nr : longint);
       begin
-        if (ops[nr].kind=po_splat) and (regs[nr]=NR_NO) then
+        if (ops[nr].kind in po_splats) and (regs[nr]=NR_NO) then
           begin
             regs[nr]:=getpair;
-            list.concat(taicpu.op_reg_reg(A_DUP,vector(regs[nr]),element(params[ops[nr].a])));
+            list.concat(taicpu.op_reg_reg(A_DUP,vector(regs[nr]),splatted(nr)));
           end;
       end;
 
@@ -139,7 +160,7 @@ implementation
         begin
           a:=ops[nr].a;
           b:=ops[nr].b;
-          if ops[a].kind=po_splat then
+          if ops[a].kind in po_splats then
             begin
               a:=ops[nr].b;
               b:=ops[nr].a;
@@ -160,9 +181,9 @@ implementation
                 dest:=params[a]
               else
                 move(dest,params[a]);
-            po_splat:
+            po_splat,po_splat1,po_splat2:
               if dest<>NR_NO then
-                list.concat(taicpu.op_reg_reg(A_DUP,vector(dest),element(params[a])));
+                list.concat(taicpu.op_reg_reg(A_DUP,vector(dest),splatted(nr)));
             po_combine:
               begin
                 if dest=NR_NO then
@@ -175,6 +196,8 @@ implementation
               op3(A_FSUB);
             po_div:
               op3(A_FDIV);
+            po_addp:
+              op3(A_FADDP);
             po_neg:
               op2(A_FNEG);
             po_abs:
@@ -215,6 +238,15 @@ implementation
                 splat(a);
                 dest:=cg.getmmregister(list,OS_F64);
                 list.concat(taicpu.op_reg_reg(A_FADDP,dest,vector(regs[a])));
+              end;
+            po_mul1,po_mul2:
+              begin
+                dest:=cg.getmmregister(list,OS_F64);
+                if kind=po_mul1 then
+                  r:=element(params[b])
+                else
+                  r:=element2(params[b]);
+                list.concat(taicpu.op_reg_reg_reg(A_FMUL,dest,params[a],r));
               end;
             po_first:
               begin
