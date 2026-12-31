@@ -41,6 +41,8 @@ interface
       procedure a_load_subsetreg_subsetreg(list: TAsmlist; fromsubsetsize, tosubsetsize: tdef; const fromsreg, tosreg: tsubsetregister); override;
 
       procedure g_intf_wrapper(list: TAsmList; procdef: tprocdef; const labelname: string; ioffset: longint);override;
+
+      procedure record_generated_code_for_procdef(pd: tprocdef; code, data: TAsmList); override;
      protected
       procedure a_load_regconst_subsetreg_intern(list: TAsmList; fromsize, subsetsize: tdef; fromreg: tregister; const sreg: tsubsetregister; slopt: tsubsetloadopt); override;
     end;
@@ -48,11 +50,156 @@ interface
 implementation
 
   uses
-    verbose,globtype,fmodule,
+    verbose,globtype,globals,fmodule,
     aasmbase,aasmtai,
     symconst,symsym,defutil,
     cpubase,aasmcpu,parabase,
     cgobj,cgcpu;
+
+  const
+    { the processors fetch instructions in blocks of this size }
+    fetchblock = 64;
+
+  { A processor can execute a comparison and the conditional jump behind it as one
+    operation, but the Apple M4 doesn't if they are in different blocks: a small
+    loop that ends like this gets slower by 5%. Returns the best position of the
+    procedure in a block, or -1 if it doesn't matter. The loops themselves are not
+    aligned, because instructions in front of a loop can slow it down a lot more. }
+  function bestposition(code: TAsmList; align: longint): longint;
+    type
+      tloopend = record
+        { offset of the jump }
+        offset: longint;
+        inner: boolean;
+      end;
+    var
+      ends: array of tloopend;
+      labels: array of record
+        lab: tasmsymbol;
+        offset: longint;
+      end;
+      endcount,labelcount,offset,lastjump,i,position,cost,bestcost: longint;
+      compared,needed: boolean;
+      p: tai;
+    begin
+      result:=-1;
+      ends:=nil;
+      labels:=nil;
+      endcount:=0;
+      labelcount:=0;
+      offset:=0;
+      lastjump:=-1;
+      compared:=false;
+      needed:=false;
+      p:=tai(code.first);
+      while assigned(p) do
+        begin
+          case p.typ of
+            ait_label:
+              begin
+                if labelcount>=length(labels) then
+                  setlength(labels,labelcount*2+16);
+                labels[labelcount].lab:=tai_label(p).labsym;
+                labels[labelcount].offset:=offset;
+                inc(labelcount);
+                { something else can jump between them }
+                compared:=false;
+              end;
+            ait_instruction:
+              begin
+                if (taicpu(p).opcode=A_B) and
+                   (taicpu(p).oper[0]^.typ=top_ref) and
+                   assigned(taicpu(p).oper[0]^.ref^.symbol) then
+                  for i:=labelcount-1 downto 0 do
+                    if labels[i].lab=taicpu(p).oper[0]^.ref^.symbol then
+                      begin
+                        if (taicpu(p).condition<>C_None) and compared then
+                          begin
+                            if endcount>=length(ends) then
+                              setlength(ends,endcount*2+8);
+                            ends[endcount].offset:=offset;
+                            ends[endcount].inner:=lastjump<labels[i].offset;
+                            if ends[endcount].inner and (offset mod align=0) then
+                              needed:=true;
+                            inc(endcount);
+                          end;
+                        lastjump:=offset;
+                        break;
+                      end;
+                if (taicpu(p).opcode in [A_CBZ,A_CBNZ,A_TBZ,A_TBNZ]) and
+                   (taicpu(p).oper[taicpu(p).ops-1]^.typ=top_ref) then
+                  for i:=labelcount-1 downto 0 do
+                    if labels[i].lab=taicpu(p).oper[taicpu(p).ops-1]^.ref^.symbol then
+                      begin
+                        lastjump:=offset;
+                        break;
+                      end;
+                compared:=(taicpu(p).opcode in [A_CMP,A_CMN,A_TST]) or
+                  (taicpu(p).opcode in [A_ADD,A_SUB,A_AND]) and (taicpu(p).oppostfix=PF_S);
+                inc(offset,4);
+              end;
+            ait_align:
+              if tai_align_abstract(p).aligntype>4 then
+                exit;
+            ait_section,ait_const,ait_realconst,ait_string,ait_datablock:
+              { not only instructions }
+              exit;
+            else
+              ;
+          end;
+          p:=tai(p.next);
+        end;
+      if not needed then
+        exit;
+      bestcost:=high(longint);
+      position:=0;
+      while position<fetchblock do
+        begin
+          cost:=0;
+          for i:=0 to endcount-1 do
+            if (position+ends[i].offset) mod fetchblock=0 then
+              if ends[i].inner then
+                inc(cost,16)
+              else
+                inc(cost);
+          if cost<bestcost then
+            begin
+              bestcost:=cost;
+              result:=position;
+            end;
+          inc(position,align);
+        end;
+    end;
+
+
+  procedure thlcgaarch64.record_generated_code_for_procdef(pd: tprocdef; code, data: TAsmList);
+    var
+      oldalign: shortint;
+      position: longint;
+    begin
+      oldalign:=current_settings.alignment.procalign;
+      if (cs_opt_level2 in current_settings.optimizerswitches) and
+         not(cs_opt_size in current_settings.optimizerswitches) and
+         not(cs_profile in current_settings.moduleswitches) and
+         not(po_assembler in pd.procoptions) and
+         (oldalign>=4) and (oldalign<fetchblock) then
+        begin
+          position:=bestposition(code,oldalign);
+          if position>=0 then
+            begin
+              { this is in front of the symbol of the procedure, so nothing executes it }
+              while position>0 do
+                begin
+                  code.insert(taicpu.op_none(A_NOP));
+                  dec(position,4);
+                end;
+              current_settings.alignment.procalign:=fetchblock;
+            end;
+        end;
+      inherited record_generated_code_for_procdef(pd,code,data);
+      current_settings.alignment.procalign:=oldalign;
+    end;
+
 
   procedure thlcgaarch64.a_load_subsetreg_reg(list: TAsmList; subsetsize, tosize: tdef; const sreg: tsubsetregister; destreg: tregister);
     var
