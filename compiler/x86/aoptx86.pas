@@ -7138,7 +7138,13 @@ unit aoptx86;
                   then
                   begin
                     { reg1 might not used by the second instruction after it is remove from the reference }
-                    if not(RegInInstruction(taicpu(p).oper[1]^.reg,taicpu(hp1))) then
+                    if not(RegInInstruction(taicpu(p).oper[1]^.reg,taicpu(hp1))) or
+                      { or the second instruction gives it a new value, e.g. mov -4(%rax),%eax }
+                      (
+                        (ref=0) and
+                        MatchInstruction(hp1,[A_MOV,A_MOVZX,A_MOVSX{$ifdef x86_64},A_MOVSXD{$endif x86_64}],[]) and
+                        RegLoadedWithNewValue(taicpu(p).oper[1]^.reg,hp1)
+                      ) then
                       begin
                         TransferUsedRegs(TmpUsedRegs);
                         UpdateUsedRegs(TmpUsedRegs, tai(p.next));
@@ -8888,6 +8894,23 @@ unit aoptx86;
 
            if const in 1..3
         }
+
+        if MatchOpType(taicpu(p), top_const, top_reg) and
+          (taicpu(p).oper[0]^.val in [1..3]) and
+          GetNextInstructionUsingReg(p,hp1,taicpu(p).oper[1]^.reg) and
+          MatchInstruction(hp1,A_LEA,[]) and
+          MatchOpType(taicpu(hp1),top_ref,top_reg) and
+          (taicpu(p).oper[1]^.reg=taicpu(hp1).oper[0]^.ref^.base) and
+          (taicpu(p).oper[1]^.reg<>taicpu(hp1).oper[0]^.ref^.index) and
+          (taicpu(hp1).oper[0]^.ref^.index<>NR_NO) and
+          (taicpu(hp1).oper[0]^.ref^.index<>NR_STACK_POINTER_REG) and
+          (taicpu(hp1).oper[0]^.ref^.scalefactor in [0,1]) then
+          begin
+            { the shifted register must be the index, so that the code below can
+              scale it }
+            taicpu(hp1).oper[0]^.ref^.base:=taicpu(hp1).oper[0]^.ref^.index;
+            taicpu(hp1).oper[0]^.ref^.index:=taicpu(p).oper[1]^.reg;
+          end;
 
         if MatchOpType(taicpu(p), top_const, top_reg) and
           (taicpu(p).oper[0]^.val in [1..3]) and
@@ -17202,6 +17225,11 @@ unit aoptx86;
             else
               Break;
 
+            { From here on it's no longer a copy of the source register, also if
+              only a part of it was written, e.g. movb (%rcx,%rax),%al }
+            if RegModifiedByInstruction(FullTargetReg,hp1) then
+              Break;
+
             old_hp1:=hp1;
           end;
 
@@ -18513,6 +18541,42 @@ unit aoptx86;
           Result := DoMovImm64Opt(p);
         if Result then
           exit;
+
+        { Writing the lower 8 or 16 bits of a register keeps the others, so the
+          instruction has to wait for the previous value of the register. The
+          upper bits of a register are undefined if a smaller value is stored in
+          it, so write the entire register }
+        if (taicpu(p).opsize in [S_B,S_W]) and
+          (taicpu(p).oper[1]^.typ = top_reg) and
+          (getsubreg(taicpu(p).oper[1]^.reg) in [R_SUBL,R_SUBW]) and
+          not (cs_opt_size in current_settings.optimizerswitches) then
+          begin
+            case taicpu(p).oper[0]^.typ of
+              top_ref:
+                begin
+                  taicpu(p).opcode := A_MOVZX;
+                  if taicpu(p).opsize = S_B then
+                    taicpu(p).opsize := S_BL
+                  else
+                    taicpu(p).opsize := S_WL;
+                  setsubreg(taicpu(p).oper[1]^.reg, R_SUBD);
+                  DebugMsg(SPeepholeOptimization + 'Extend loaded value to avoid a dependency (Mov2Movz)', p);
+                  Exit;
+                end;
+              top_reg:
+                if (getregtype(taicpu(p).oper[0]^.reg) = R_INTREGISTER) and
+                  (getsubreg(taicpu(p).oper[0]^.reg) in [R_SUBL,R_SUBW]) then
+                  begin
+                    setsubreg(taicpu(p).oper[0]^.reg, R_SUBD);
+                    setsubreg(taicpu(p).oper[1]^.reg, R_SUBD);
+                    taicpu(p).opsize := S_L;
+                    DebugMsg(SPeepholeOptimization + 'Copy entire register to avoid a dependency (Mov2Mov)', p);
+                    Exit;
+                  end;
+              else
+                ;
+            end;
+          end;
 {$endif x86_64}
 
         if (taicpu(p).oper[1]^.typ = top_reg) and (taicpu(p).oper[0]^.typ = top_const) then
