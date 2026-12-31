@@ -51,7 +51,8 @@ unit rgcpu;
     var
       { There are instructions with an operand that is the first number in a
         vector register. The register allocator only knows about normal register
-        operands, so these have R_SUBMMD1 as subregister until it is done.
+        operands, so these have R_SUBMMD1 as subregister until it is done, and
+        R_SUBMMH1 stands for the second number.
         Likewise, ZIP2 d0,v1.2d,v1.2d stands for DUP d0,v1.d[1]. If there are
         any of these, this has to be set. }
       has_element_operands : boolean = false;
@@ -96,7 +97,11 @@ implementation
                 if (taicpu(p).oper[i]^.typ=top_reg) and
                    (getregtype(taicpu(p).oper[i]^.reg)=R_MMREGISTER) and
                    (getsubreg(taicpu(p).oper[i]^.reg)=R_SUBMMD1) then
-                  taicpu(p).loadindexedreg(i,taicpu(p).oper[i]^.reg,0);
+                  taicpu(p).loadindexedreg(i,taicpu(p).oper[i]^.reg,0)
+                else if (taicpu(p).oper[i]^.typ=top_reg) and
+                   (getregtype(taicpu(p).oper[i]^.reg)=R_MMREGISTER) and
+                   (getsubreg(taicpu(p).oper[i]^.reg)=R_SUBMMH1) then
+                  taicpu(p).loadindexedreg(i,newreg(R_MMREGISTER,getsupreg(taicpu(p).oper[i]^.reg),R_SUBMMD1),1);
             p:=tai(p.next);
           end;
       end;
