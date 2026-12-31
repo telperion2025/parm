@@ -59,6 +59,8 @@ type
     FMaxLoadFactor: single;
     // the keys are integers, pointers or strings that are hashed and compared without FEqualityComparer
     FPlainKeys: Boolean;
+    // in that case, whether they are hashed with xxHash32. Otherwise mORMotHasher is called
+    FUsexxHash32: Boolean;
   protected
     procedure SetCapacity(ACapacity: SizeInt); virtual; abstract;
     // bug #24283. workaround for this class because can't inherit from TEnumerable

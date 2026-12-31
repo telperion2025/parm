@@ -157,7 +157,7 @@ begin
 end;
 
 
-{$if (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{$if defined(HAS_MEMORYMANAGER) and (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
 { Whether size bytes fit in the block p without resizing it. Also false if another memory manager is in use. }
 function default_heap_has_room(p: pointer; size: SizeUInt): boolean;
 begin
@@ -2543,6 +2543,29 @@ begin
   result := HeapInc.pVarHugeHeader(p)[-1].size - HeapInc.VarHugeManager.HeaderSize;
 {$endif HAS_SYSOSFREE}
 end;
+
+{$if (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{ Whether size bytes fit in the block p without resizing it. Also false if another memory manager is in use.
+  Finds the size like SysMemSize, but without a call. }
+function default_heap_has_room(p: pointer; size: SizeUInt): boolean;
+var
+  h: PtrInt;
+begin
+  if CodePointer(MemoryManager.MemSize) <> CodePointer(@SysMemSize) then
+    exit(false);
+  h := int16(HeapInc.pCommonHeader(p - HeapInc.CommonHeaderSize)^.h);
+  if HeapInc.IsFixedHeader(uint16(h)) then
+    exit(HeapInc.pFixedArena(p - (HeapInc.FixedArenaDataOffset + HeapInc.CommonHeaderSize - 2 * HeapInc.FixedChunkOffsetDivisor) + h * HeapInc.FixedChunkOffsetDivisor)^.chunkSize >= size + HeapInc.CommonHeaderSize);
+  h := HeapInc.pVarHeader(p - HeapInc.VarHeaderSize)^.sizeFlags;
+  if uint32(h) >= HeapInc.VarSizeQuant then
+    exit(uint32(h) and HeapInc.VarSizeMask >= size + HeapInc.VarHeaderSize);
+{$ifdef HAS_SYSOSFREE}
+  result := HeapInc.pHugeChunk(p - HeapInc.HugeChunkDataOffset)^.size >= size + HeapInc.HugeChunkDataOffset;
+{$else HAS_SYSOSFREE}
+  result := HeapInc.pVarHugeHeader(p)[-1].size >= size + HeapInc.VarHugeManager.HeaderSize;
+{$endif HAS_SYSOSFREE}
+end;
+{$endif}
 
 function SysReAllocMem(var p: pointer; size: ptruint):pointer;
 var

@@ -84,6 +84,7 @@ constructor TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS>.Create(ACapacity: S
 begin
   FEqualityComparer := AComparer;
   FPlainKeys := _ComparesPlainValues(Pointer(AComparer), TypeInfo(TKey), SizeOf(TKey));
+  FUsexxHash32 := _HashesWithxxHash32;
   SetCapacity(ACapacity);
 end;
 
@@ -888,16 +889,28 @@ function TOpenAddressingLP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndex(const AI
 var
   LHash: UInt32;
 begin
-  if (GetTypeKind(TKey) = tkAString) and FPlainKeys then
-    LHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PAnsiString(@AKey)^))
-  else if (GetTypeKind(TKey) = tkUString) and FPlainKeys then
-    LHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PUnicodeString(@AKey)^) * SizeOf(UnicodeChar))
-  else if (SizeOf(TKey) = SizeOf(UInt32)) and FPlainKeys then
+  if not FPlainKeys then
+    LHash := FEqualityComparer.GetHashCode(AKey)
+  else if GetTypeKind(TKey) = tkAString then
+  begin
+    if FUsexxHash32 then
+      LHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PAnsiString(@AKey)^))
+    else
+      LHash := mORMotHasher(0, PPointer(@AKey)^, Length(PAnsiString(@AKey)^));
+  end
+  else if GetTypeKind(TKey) = tkUString then
+  begin
+    if FUsexxHash32 then
+      LHash := xxHash32Pascal(0, PPointer(@AKey)^, Length(PUnicodeString(@AKey)^) * SizeOf(UnicodeChar))
+    else
+      LHash := mORMotHasher(0, PPointer(@AKey)^, Length(PUnicodeString(@AKey)^) * SizeOf(UnicodeChar));
+  end
+  else if not FUsexxHash32 then
+    LHash := mORMotHasher(0, @AKey, SizeOf(TKey))
+  else if SizeOf(TKey) = SizeOf(UInt32) then
     LHash := xxHash32Of(PUInt32(@AKey)^)
-  else if (SizeOf(TKey) = SizeOf(UInt64)) and FPlainKeys then
-    LHash := xxHash32Of(PUInt64(@AKey)^)
   else
-    LHash := FEqualityComparer.GetHashCode(AKey);
+    LHash := xxHash32Of(PUInt64(@AKey)^);
   AHash := LHash or UInt32.GetSignMask;
   Result := FindBucketIndexForHash(AItems, AKey, AHash);
 end;
