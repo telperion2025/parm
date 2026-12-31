@@ -673,7 +673,15 @@ implementation
                 { Mostly so programmers don't get confused when they view the disassembly and
                   'a' is sign-extended to 64-bit, say, but also avoids potential problems with
                   third-party assemblers if the number is out of bounds for a given size }
-                a := Cardinal(a);
+                begin
+                  a := Cardinal(a);
+                  { only the upper half might have been different from 0 }
+                  if a <= $FFFF then
+                    begin
+                      list.concat(taicpu.op_reg_const(A_MOVZ, reg, a));
+                      Exit;
+                    end;
+                end;
 
               { Check to see if a is a valid shifter constant that can be encoded in ORR as is }
               if is_shifter_const(a,size) then
