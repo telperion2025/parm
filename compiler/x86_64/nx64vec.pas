@@ -53,6 +53,8 @@ interface
         procedure multiply(d,a,b : tregister;size : byte);
         function multiplyconst(d,a : tregister;size : byte;factor : int64) : boolean;
         procedure product(d : tregister;a,b,nr : longint;size : byte);
+        function upperbound(v,depth : longint) : qword;
+        procedure loadvector(d : tregister;low,high : qword);
         procedure broadcast(d,r : tregister;size : byte);
         function intparam(nr : longint;is64 : boolean) : tregister;
         procedure loadconst(v : longint);
@@ -77,7 +79,7 @@ implementation
       cutils,verbose,globals,globtype,cpuinfo,
       aasmbase,aasmtai,aasmcpu,
       symtype,symdef,
-      cgutils,cgobj,hlcgobj,
+      cgutils,cgobj,cgx86,hlcgobj,
       ncal,pass_2;
 
     const
@@ -375,6 +377,47 @@ implementation
       end;
 
 
+    { The lanes of v are between 0 and the result; high(qword) if nothing is known }
+    function tx8664vecloopnode.upperbound(v,depth : longint) : qword;
+      var
+        value : tvecvalue;
+        a,b : qword;
+      begin
+        result:=high(qword);
+        if depth=0 then
+          exit;
+        dec(depth);
+        value:=plan.values[v];
+        case value.op of
+          vo_const:
+            if value.imm>=0 then
+              result:=value.imm;
+          vo_and:
+            result:=min(upperbound(value.a,depth),upperbound(value.b,depth));
+          vo_shr:
+            if not value.signed and (value.size<8) then
+              result:=((qword(1) shl (value.size*8))-1) shr value.imm;
+          vo_add,vo_mul:
+            begin
+              a:=upperbound(value.a,depth);
+              b:=upperbound(value.b,depth);
+              { no overflow in 32 bit lanes }
+              if (value.size>=4) and (a<=$7fff) and (b<=$7fff) then
+                if value.op=vo_add then
+                  result:=a+b
+                else
+                  result:=a*b;
+            end;
+          vo_sub:
+            if (plan.values[value.a].op=vo_const) and (plan.values[value.a].imm>=0) and
+               (upperbound(value.b,depth)<=qword(plan.values[value.a].imm)) then
+              result:=plan.values[value.a].imm;
+          else
+            ;
+        end;
+      end;
+
+
     { d:=product of the registers nr of the values a and b; d is register 0 }
     procedure tx8664vecloopnode.product(d : tregister;a,b,nr : longint;size : byte);
       begin
@@ -384,7 +427,31 @@ implementation
         if (plan.values[a].op=vo_const) and
            multiplyconst(d,valreg(b,nr),size,plan.values[a].imm) then
           exit;
+        { the upper halves of the lanes are 0, so this adds 0 to the product of the lower ones }
+        if (size=4) and (upperbound(a,8)<=$7fff) and (upperbound(b,8)<=$7fff) then
+          begin
+            move(d,valreg(a,nr));
+            op2(A_PMADDWD,d,valreg(b,nr));
+            exit;
+          end;
         multiply(d,valreg(a,nr),valreg(b,nr),size);
+      end;
+
+
+    { from a constant in memory }
+    procedure tx8664vecloopnode.loadvector(d : tregister;low,high : qword);
+      var
+        l : tasmlabel;
+        href : treference;
+      begin
+        current_asmdata.getdatalabel(l);
+        new_section(current_asmdata.asmlists[al_typedconsts],sec_rodata_norel,l.name,const_align(16));
+        current_asmdata.asmlists[al_typedconsts].concat(tai_label.create(l));
+        current_asmdata.asmlists[al_typedconsts].concat(tai_const.create_64bit(int64(low)));
+        current_asmdata.asmlists[al_typedconsts].concat(tai_const.create_64bit(int64(high)));
+        reference_reset_symbol(href,l,0,16,[]);
+        tcgx86(cg).make_simple_ref(list,href);
+        list.concat(taicpu.op_ref_reg(A_MOVDQU,S_NO,href,d));
       end;
 
 
@@ -420,7 +487,9 @@ implementation
     procedure tx8664vecloopnode.loadconst(v : longint);
       var
         value : tvecvalue;
-        d,r : tregister;
+        d : tregister;
+        half : qword;
+        size : longint;
       begin
         value:=plan.values[v];
         d:=valreg(v,0);
@@ -431,17 +500,15 @@ implementation
           op2(A_PCMPEQD,d,d)
         else
           begin
-            if value.size=8 then
+            half:=qword(value.imm);
+            size:=value.size;
+            while size<8 do
               begin
-                r:=cg.getintregister(list,OS_64);
-                cg.a_load_const_reg(list,OS_64,value.imm,r);
-              end
-            else
-              begin
-                r:=cg.getintregister(list,OS_32);
-                cg.a_load_const_reg(list,OS_32,longint(value.imm),r);
+                half:=half and ((qword(1) shl (size*8))-1);
+                half:=half or (half shl (size*8));
+                size:=size*2;
               end;
-            broadcast(d,r,value.size);
+            loadvector(d,half,half);
           end;
       end;
 
@@ -480,6 +547,7 @@ implementation
         value : tvecvalue;
         size,cnt,i,j,perhalf : longint;
         half : qword;
+        halves : array[0..1] of qword;
         first,lane : longint;
         step,d,r : tregister;
       begin
@@ -509,16 +577,9 @@ implementation
                   else
                     half:=(half shl (size*8)) or
                       (qword(int64(first+(i*2+j)*perhalf+lane)) and ((qword(1) shl (size*8))-1));
-                r:=cg.getintregister(list,OS_64);
-                cg.a_load_const_reg(list,OS_64,int64(half),r);
-                if j=0 then
-                  list.concat(taicpu.op_reg_reg(A_MOVQ,S_NO,r,d))
-                else
-                  begin
-                    list.concat(taicpu.op_reg_reg(A_MOVQ,S_NO,r,mm(0)));
-                    op2(A_PUNPCKLQDQ,d,mm(0));
-                  end;
+                halves[j]:=half;
               end;
+            loadvector(d,halves[0],halves[1]);
             op2(paddop[BsrByte(size)],d,step);
           end;
         r:=cg.getintregister(list,OS_64);
