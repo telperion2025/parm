@@ -32,7 +32,7 @@ uses
 function TextureFromImage(Image : TFPCustomImage) : TSoftTexture;
 { The units for the file formats have to be used by the program, such as fpreadpng and fpwritepng }
 function LoadTexture(const FileName : String) : TSoftTexture;
-procedure SavePicture(Renderer : TSoftRenderer;const FileName : String);
+procedure SavePicture(Renderer : TRenderer3D;const FileName : String);
 
 implementation
 
@@ -66,7 +66,7 @@ begin
 end;
 
 
-procedure SavePicture(Renderer : TSoftRenderer;const FileName : String);
+procedure SavePicture(Renderer : TRenderer3D;const FileName : String);
 var
   Image : TFPMemoryImage;
   X,Y : Integer;
