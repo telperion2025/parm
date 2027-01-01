@@ -111,6 +111,29 @@ interface
           nothing that we can load in a register }
         ressize := resultdef.size;
         leftsize := left.resultdef.size;
+
+        { the parts of a constant that don't fit must not get into instructions }
+        if (left.location.loc=LOC_CONSTANT) and
+           (ressize<leftsize) and
+           (leftsize<=sizeof(aint)) then
+          case ressize of
+            1:
+              if is_signed(resultdef) then
+                left.location.value:=shortint(left.location.value)
+              else
+                left.location.value:=byte(left.location.value);
+            2:
+              if is_signed(resultdef) then
+                left.location.value:=smallint(left.location.value)
+              else
+                left.location.value:=word(left.location.value);
+            4:
+              if is_signed(resultdef) then
+                left.location.value:=longint(left.location.value)
+              else
+                left.location.value:=longword(left.location.value);
+          end;
+
         if ((ressize<>leftsize) or
             is_bitpacked_access(left)) and
            not is_void(left.resultdef) then
