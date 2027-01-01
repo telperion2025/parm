@@ -56,7 +56,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  Api.Ctypes, MacOsApi.MacOSAll, Api.Cocoa.CocoaAll;
+  System.CTypes, MacOsApi.MacOSAll, Api.Cocoa.CocoaAll;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   ctypes, MacOSAll, CocoaAll;
