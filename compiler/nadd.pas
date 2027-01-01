@@ -2199,6 +2199,10 @@ const
 {$endif xtensa}
                (nodetype=muln) and
                is_real(ld) and is_real(rd) and
+               { sqr would ignore the type conversion and multiply with less precision }
+               not((left.nodetype=typeconvn) and
+                   (ttypeconvnode(left).left.resultdef.typ=floatdef) and
+                   (ttypeconvnode(left).left.resultdef.size<resultdef.size)) and
                left.isequal(right) and
                not(might_have_sideeffects(left)) then
               begin
