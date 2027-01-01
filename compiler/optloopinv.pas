@@ -447,10 +447,11 @@ unit optloopinv;
         case n.nodetype of
           calln:
             { then only floating point constants can be moved }
-            if maxrealcallvalues>0 then
-              hascall:=true
-            else
-              possible:=false;
+{$ifdef aarch64}
+            hascall:=true;
+{$else}
+            possible:=false;
+{$endif}
           asmn,
           tryexceptn,
           tryfinallyn,

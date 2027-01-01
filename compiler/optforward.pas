@@ -274,7 +274,8 @@ unit optforward;
                 if (vec.right.nodetype<>ordconstn) or
                    (tordconstnode(vec.right).value-first>int64(high(longint))) or
                    (tordconstnode(vec.right).value-first<int64(low(longint))) or
-                   (n.resultdef.size>high(longint)) then
+                   { the product must not overflow }
+                   (n.resultdef.size div 2>high(longint) div 2) then
                   begin
                     { the pointer and the index must not change }
                     location.base:=n;
