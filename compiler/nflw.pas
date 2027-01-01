@@ -2342,7 +2342,8 @@ implementation
       begin
          result:=nil;
          expectloc:=LOC_VOID;
-         if assigned(left) then
+         { a value that is returned directly? }
+         if assigned(left) and not assigned(current_procinfo.CurrReturnLabel) then
            internalerror(2011052801);
       end;
 
