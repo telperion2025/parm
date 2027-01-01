@@ -1435,6 +1435,9 @@ implementation
       { target }
       systems,paramgr,
       { symtable }
+{$ifdef wasm}
+      symcpu,
+{$endif wasm}
       symsym,symtable,defutil,objcdef,
       { parser }
       pgenutil,
@@ -2772,6 +2775,11 @@ implementation
        recsize,temp: longint;
 {$endif cpuhighleveltarget}
      begin
+{$ifdef wasm}
+        { these have their own kind of WebAssembly locals, see ttgwasm.getlocal }
+        if is_wasm_reference_type(self) then
+          exit(false);
+{$endif wasm}
         case typ of
           orddef,
           pointerdef,
@@ -2779,7 +2787,11 @@ implementation
           classrefdef:
             is_intregable:=true;
           procvardef :
-            is_intregable:=tprocvardef(self).is_addressonly or (po_methodpointer in tprocvardef(self).procoptions);
+            is_intregable:=tprocvardef(self).is_addressonly
+{$ifndef wasm}
+              or (po_methodpointer in tprocvardef(self).procoptions)
+{$endif wasm}
+              ;
           objectdef:
             is_intregable:=(is_implicit_pointer_object_type(self)) and not needs_inittable;
           setdef:

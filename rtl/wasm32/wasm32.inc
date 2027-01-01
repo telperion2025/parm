@@ -34,15 +34,76 @@ procedure fpc_cpuinit;
 {$define FPC_SYSTEM_HAS_FILLCHAR}
 Procedure FillChar(var x;count:SizeInt;value:byte);
   begin
-    if count>0 then
+    { the engines call a function for memory.fill, which takes longer than this }
+    if SizeUInt(count-1)<16 then
+      begin
+        { two stores that may overlap }
+        if count>=8 then
+          begin
+            unaligned(PQWord(@x)^):=value*qword($0101010101010101);
+            unaligned(PQWord(@x+count-8)^):=value*qword($0101010101010101);
+          end
+        else if count>=4 then
+          begin
+            unaligned(PDWord(@x)^):=value*dword($01010101);
+            unaligned(PDWord(@x+count-4)^):=value*dword($01010101);
+          end
+        else
+          begin
+            PByte(@x)^:=value;
+            PByte(@x+count shr 1)^:=value;
+            PByte(@x+count-1)^:=value;
+          end;
+      end
+    else if count>0 then
       fpc_wasm32_memory_fill(PtrUInt(@x),value,count);
   end;
 
 
 {$define FPC_SYSTEM_HAS_MOVE}
 procedure Move(const source;var dest;count:SizeInt);[public, alias: 'FPC_MOVE'];
+  var
+    q1,q2,q3,q4: qword;
+    d: dword;
+    b: byte;
   begin
-    if count>0 then
+    { The engines call a function for memory.copy, which takes longer than this. The first and the
+      last bytes are copied with accesses that may overlap; everything is loaded before storing. }
+    if SizeUInt(count-1)<32 then
+      begin
+        if count>16 then
+          begin
+            q1:=unaligned(PQWord(@source)^);
+            q2:=unaligned(PQWord(@source+8)^);
+            q3:=unaligned(PQWord(@source+count-16)^);
+            q4:=unaligned(PQWord(@source+count-8)^);
+            unaligned(PQWord(@dest)^):=q1;
+            unaligned(PQWord(@dest+8)^):=q2;
+            unaligned(PQWord(@dest+count-16)^):=q3;
+            unaligned(PQWord(@dest+count-8)^):=q4;
+          end
+        else if count>=8 then
+          begin
+            q1:=unaligned(PQWord(@source+count-8)^);
+            unaligned(PQWord(@dest)^):=unaligned(PQWord(@source)^);
+            unaligned(PQWord(@dest+count-8)^):=q1;
+          end
+        else if count>=4 then
+          begin
+            d:=unaligned(PDWord(@source+count-4)^);
+            unaligned(PDWord(@dest)^):=unaligned(PDWord(@source)^);
+            unaligned(PDWord(@dest+count-4)^):=d;
+          end
+        else
+          begin
+            d:=PByte(@source+count shr 1)^;
+            b:=PByte(@source+count-1)^;
+            PByte(@dest)^:=PByte(@source)^;
+            PByte(@dest+count shr 1)^:=d;
+            PByte(@dest+count-1)^:=b;
+          end;
+      end
+    else if count>0 then
       fpc_wasm32_memory_copy(PtrUInt(@dest),PtrUInt(@source),count);
   end;
 

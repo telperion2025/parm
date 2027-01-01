@@ -739,6 +739,14 @@ implementation
       if n.nodetype<>loadn then
         exit;
       sym:=tsym(tloadnode(n).symtableentry);
+      { a global variable isn't captured, but the main program must not keep
+        it in a register, because the new method uses it as well }
+      if (sym.typ=staticvarsym) and
+         (sym.owner.symtabletype=staticsymtable) then
+        begin
+          make_not_regable_sym(tabstractvarsym(sym),[ra_different_scope]);
+          exit;
+        end;
       if not (sym.typ in [localvarsym,paravarsym]) then
         exit;
       if not (sym.owner.symtabletype in [parasymtable,localsymtable]) then

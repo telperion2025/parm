@@ -1,7 +1,7 @@
 { text and memory benchmarks: name, best ms of 5, checksum }
 program btext;
 {$mode objfpc}{$H+}
-uses sysutils, unixtype, {$ifdef linux}linux,{$endif} generics.collections;
+uses sysutils, {$ifdef wasi}wasiapi,{$else}unixtype,{$endif} {$ifdef linux}linux,{$endif} generics.collections;
 {$ifdef darwin}
 const CLOCK_MONOTONIC=6;
 function clock_gettime(id:LongInt; t:ptimespec):LongInt; cdecl; external 'c' name 'clock_gettime';
@@ -13,8 +13,13 @@ var buf, buf2: array[0..70000] of byte; keys: array of string; ukeys: array of U
     text, other: string; utext: UnicodeString; sum: Int64;
 
 function now_: Double;
+{$ifdef wasi}
+var t: __wasi_timestamp_t;
+begin __wasi_clock_time_get(__WASI_CLOCKID_MONOTONIC, 1, @t); Result := Double(Int64(t)) / Double(1000000); end;
+{$else}
 var t: timespec;
 begin clock_gettime(CLOCK_MONOTONIC, @t); Result := Double(Int64(t.tv_sec) * 1000) + Double(t.tv_nsec) / Double(1000000); end;
+{$endif}
 
 procedure work(k, n: LongInt);
 var i, r, v: LongInt; x: SizeInt;

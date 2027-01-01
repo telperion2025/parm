@@ -420,6 +420,28 @@ implementation
           end;
       end;
 
+    procedure WriteSimdOperands(writer: TExternalAssemblerOutputFile; cpu: taicpu);
+      var
+        i,j: longint;
+      begin
+        writer.AsmWrite(#9);
+        if simdops[cpu.opcode].imm=si_shuffle then
+          for i:=0 to 1 do
+            for j:=0 to 7 do
+              begin
+                if i+j>0 then
+                  writer.AsmWrite(', ');
+                writer.AsmWrite(tostr(byte(qword(cpu.oper[i]^.val) shr (j*8))));
+              end
+        else
+          for i:=0 to cpu.ops-1 do
+            begin
+              if i>0 then
+                writer.AsmWrite(', ');
+              writer.AsmWrite(getopstr(cpu.oper[i]^));
+            end;
+      end;
+
     var
       cpu : taicpu;
       i   : integer;
@@ -442,7 +464,9 @@ implementation
       else
         writer.AsmWrite(gas_op2str[cpu.opcode]);
 
-      if cpu.ops<>0 then
+      if is_simd_op(cpu.opcode) and (cpu.ops<>0) then
+        WriteSimdOperands(writer,cpu)
+      else if cpu.ops<>0 then
         begin
           for i:=0 to cpu.ops-1 do
             if not ((cpu.opcode=a_call) and (i=1) and (cpu.oper[i]^.typ=top_functype)) then
@@ -468,7 +492,7 @@ implementation
          id     : as_wasm32_llvm_mc_v11;
          idtxt  : 'LLVM-MC-11';
          asmbin : 'llvm-mc-11';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -481,7 +505,7 @@ implementation
          id     : as_wasm32_llvm_mc_v12;
          idtxt  : 'LLVM-MC-12';
          asmbin : 'llvm-mc-12';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -506,7 +530,7 @@ implementation
          id     : as_wasm32_llvm_mc_v13;
          idtxt  : 'LLVM-MC-13';
          asmbin : 'llvm-mc-13';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -523,7 +547,7 @@ implementation
          id     : as_wasm32_llvm_mc_v14;
          idtxt  : 'LLVM-MC-14';
          asmbin : 'llvm-mc-14';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -542,7 +566,7 @@ implementation
          id     : as_wasm32_llvm_mc_v15;
          idtxt  : 'LLVM-MC-15';
          asmbin : 'llvm-mc-15';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -558,7 +582,7 @@ implementation
          id     : as_wasm32_llvm_mc_v16;
          idtxt  : 'LLVM-MC-16';
          asmbin : 'llvm-mc-16';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -578,7 +602,7 @@ implementation
          id     : as_wasm32_llvm_mc_v17;
          idtxt  : 'LLVM-MC-17';
          asmbin : 'llvm-mc-17';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections];
          labelprefix : '.L';
@@ -594,7 +618,7 @@ implementation
          id     : as_wasm32_llvm_mc;
          idtxt  : 'LLVM-MC';
          asmbin : 'llvm-mc';
-         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
+         asmcmd : '--assemble --arch=wasm32 -mattr=+sign-ext,+exception-handling,+bulk-memory,+atomics,+reference-types,+simd128 --filetype=obj --no-type-check -o $OBJ $EXTRAOPT $ASM';
          supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2];
          flags : [af_smartlink_sections, af_llvm];
          labelprefix : '.L';

@@ -1416,6 +1416,8 @@ implementation
             tsk_call_no_parameters:
               implement_call_no_parameters(pd);
             tsk_invoke_helper:
+              { may have been created before the VMTs already }
+              if not assigned(pd.invoke_helper) then
               begin
                 if (pd.owner.defowner) is tobjectdef  then
                   cn:=tobjectdef(def.owner.defowner).GetTypeName
@@ -1573,7 +1575,9 @@ implementation
   function getparent_interface_def(odef : tobjectdef) : tobjectdef;
 
   begin
-    if (odef.getparentdef is tobjectdef) then
+    { a CORBA interface need not have a parent }
+    if assigned(odef.childof) and
+       (odef.getparentdef is tobjectdef) then
       begin
       result:=odef.getparentdef as tobjectdef;
       if result=interface_iunknown then
@@ -1856,6 +1860,21 @@ implementation
         implement_interface_thunkclass_impl(cn,objdef);
       end;
     restore_scanner(sstate);
+    { the RTTI of an interface refers to the invoke helpers of its methods, and it
+      is written together with the VMTs }
+    if gen_impl then
+      begin
+      replace_scanner('synthetic_impl',sstate);
+      for i:=0 to st.deflist.count-1 do
+        begin
+        def:=tdef(st.deflist[i]);
+        if (def.typ=objectdef) and
+           (objdef.objecttype in objecttypes_with_thunk) and
+           (oo_can_have_published in objdef.objectoptions) then
+          add_synthetic_method_implementations_for_st(objdef.symtable);
+        end;
+      restore_scanner(sstate);
+      end;
     // Recurse for interfaces defined in a type section of a class/record.
     for i:=0 to st.deflist.count-1 do
       begin

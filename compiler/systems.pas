@@ -89,7 +89,7 @@ interface
           id          : tasm;
           idtxt       : string[17];
           asmbin      : string[16];
-          asmcmd      : string[154];
+          asmcmd      : string[180];
           supported_targets : set of tsystem;
           flags        : set of tasmflags;
           labelprefix : string[3];

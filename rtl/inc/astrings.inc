@@ -180,13 +180,13 @@ Procedure fpc_AnsiStr_Assign (Var S1 : Pointer;S2 : Pointer);[external name 'FPC
 { Same as Move(src^,dst^,len) for blocks that don't overlap, but avoids the call
   for the short strings that are typically appended. }
 procedure ansistr_copy_short(src,dst: pointer; len: SizeInt); {$ifdef SYSTEMINLINE}inline;{$endif}
-{$if defined(cpux86_64) or defined(cpuaarch64)}
+{$if defined(cpux86_64) or defined(cpuaarch64) or defined(cpuwasm32)}
 var
   q: qword;
   d: dword;
 {$endif}
 begin
-{$if defined(cpux86_64) or defined(cpuaarch64)}
+{$if defined(cpux86_64) or defined(cpuaarch64) or defined(cpuwasm32)}
   if SizeUInt(len-1)<16 then
     begin
       { Copy the first and the last bytes using two loads that may overlap. Load both before storing anything. }
@@ -233,7 +233,7 @@ end;
 
 {$ifndef FPC_HAS_ANSISTR_CONCAT}
 {$define FPC_HAS_ANSISTR_CONCAT}
-{$if (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{$if (defined(cpux86_64) or defined(cpuaarch64) or defined(cpuwasm32)) and not defined(FPC_NO_DEFAULT_HEAP)}
 { The general case, also defined as a separate routine to keep its register saving and calls out of the common case. }
 procedure ansistr_concat_general(var DestS:RawByteString;const S1,S2 : RawByteString;cp : TSystemCodePage); forward;
 { In heap.inc. }

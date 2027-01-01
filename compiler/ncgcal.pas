@@ -978,7 +978,12 @@ implementation
            in the tmethod record) }
          if (right.location.loc in [LOC_REGISTER,LOC_CREGISTER]) then
            begin
+{$ifdef wasm}
+             { two 32-bit registers, although aint is a 64-bit type }
+             if right.location.registerhi=NR_NO then
+{$else wasm}
              if not(right.location.size in [OS_PAIR,OS_SPAIR]) then
+{$endif wasm}
                internalerror(2014081401);
              if (target_info.endian=endian_big) then
                srcreg:=right.location.registerhi

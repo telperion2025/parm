@@ -68,7 +68,7 @@ unit optloopinv;
 {$if defined(aarch64) or defined(riscv64) or defined(powerpc64)}
       maxvalues = 10;
       maxused = 18;
-{$elseif defined(x86_64)}
+{$elseif defined(x86_64) or defined(wasm)}
       maxvalues = 4;
       maxused = 9;
 {$else}

@@ -76,6 +76,18 @@ implementation
          location_reset(location,LOC_REGISTER,left.location.size);
          location.register:=hlcg.getintregister(current_asmdata.CurrAsmList,resultdef);
 
+         { the WebAssembly instructions trap when dividing by zero, and a program can't catch that }
+         if right.nodetype<>ordconstn then
+           begin
+             hlcg.location_force_reg(current_asmdata.CurrAsmList,right.location,right.resultdef,right.resultdef,true);
+             current_asmdata.getjumplabel(lab);
+             current_asmdata.CurrAsmList.concat(taicpu.op_none(a_block));
+             hlcg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,right.resultdef,OC_NE,0,right.location.register,lab);
+             hlcg.g_call_system_proc(current_asmdata.CurrAsmList,'fpc_divbyzero',[],nil);
+             hlcg.g_maybe_checkforexceptions(current_asmdata.CurrAsmList);
+             hlcg.a_label(current_asmdata.CurrAsmList,lab);
+             current_asmdata.CurrAsmList.concat(taicpu.op_none(a_end_block));
+           end;
 
         if nodetype=divn then
           begin

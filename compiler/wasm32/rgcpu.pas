@@ -90,17 +90,14 @@ implementation
                 not(result.typ in skip);
         end;
 
-      function issimpleregstore(p: tai; var reg: tregister; doubleprecisionok: boolean): boolean;
+      function issimpleregstore(p: tai; var reg: tregister): boolean;
         const
-          simplestoressp = [a_f32_store];
-          simplestoresdp = [a_f64_store];
+          simplestores = [a_local_set];
         begin
           result:=
             assigned(p) and
             (p.typ=ait_instruction) and
-            ((taicpu(p).opcode in simplestoressp) or
-             (doubleprecisionok and
-              (taicpu(p).opcode in simplestoresdp))) and
+            (taicpu(p).opcode in simplestores) and
             ((reg=NR_NO) or
              (taicpu(p).oper[0]^.typ=top_reg) and
              (taicpu(p).oper[0]^.reg=reg));
@@ -109,17 +106,14 @@ implementation
             reg:=taicpu(p).oper[0]^.reg;
         end;
 
-      function issimpleregload(p: tai; var reg: tregister; doubleprecisionok: boolean): boolean;
+      function issimpleregload(p: tai; var reg: tregister): boolean;
         const
-          simpleloadssp = [a_f32_load];
-          simpleloadsdp = [a_f64_load];
+          simpleloads = [a_local_get];
         begin
           result:=
             assigned(p) and
             (p.typ=ait_instruction) and
-            ((taicpu(p).opcode in simpleloadssp) or
-             (doubleprecisionok and
-              (taicpu(p).opcode in simpleloadsdp))) and
+            (taicpu(p).opcode in simpleloads) and
             ((reg=NR_NO) or
              (taicpu(p).oper[0]^.typ=top_reg) and
              (taicpu(p).oper[0]^.reg=reg));
@@ -184,9 +178,9 @@ implementation
           dealloc:=nextskipping(p,[ait_comment,ait_tempalloc]);
           load:=nextskipping(dealloc,[ait_comment,ait_tempalloc]);
           reg:=NR_NO;
-          if issimpleregstore(p,reg,true) and
+          if issimpleregstore(p,reg) and
              isregallocoftyp(dealloc,ra_dealloc,reg) and
-             issimpleregload(load,reg,true) then
+             issimpleregload(load,reg) then
             begin
               { remove the whole sequence: the store }
               list.remove(p);
@@ -201,69 +195,51 @@ implementation
         end;
 
 
-     function try_swap_store_x_load(var p: tai): boolean;
-       var
-         insertpos,
-         storex,
-         deallocy,
-         loady,
-         deallocx,
-         loadx: tai;
-         swapxy: taicpu;
-         regx, regy: tregister;
-       begin
-         result:=false;
-         { check for:
-             alloc regx (optional)
-             store regx (p)
-             dealloc regy
-             load regy
-             dealloc regx
-             load regx
-           and change to
-             dealloc regy
-             load regy
-             swap
-             alloc regx (if it existed)
-             store regx
-             dealloc regx
-             load  regx
-
-           This will create opportunities to remove the store/load regx
-           (and possibly also for regy)
-         }
-         //regx:=NR_NO;
-         //regy:=NR_NO;
-         //if not issimpleregstore(p,regx,false) then
-         //  exit;
-         //storex:=p;
-         //deallocy:=nextskipping(storex,[ait_comment,ait_tempalloc]);
-         //loady:=nextskipping(deallocy,[ait_comment,ait_tempalloc]);
-         //deallocx:=nextskipping(loady,[ait_comment,ait_tempalloc]);
-         //loadx:=nextskipping(deallocx,[ait_comment,ait_tempalloc]);
-         //if not assigned(loadx) then
-         //  exit;
-         //if not issimpleregload(loady,regy,false) then
-         //  exit;
-         //if not issimpleregload(loadx,regx,false) then
-         //  exit;
-         //if not isregallocoftyp(deallocy,ra_dealloc,regy) then
-         //  exit;
-         //if not isregallocoftyp(deallocx,ra_dealloc,regx) then
-         //  exit;
-         //insertpos:=tai(p.previous);
-         //if not assigned(insertpos) or
-         //   not isregallocoftyp(insertpos,ra_alloc,regx) then
-         //  insertpos:=storex;
-         //list.remove(deallocy);
-         //list.insertbefore(deallocy,insertpos);
-         //list.remove(loady);
-         //list.insertbefore(loady,insertpos);
-         //swapxy:=taicpu.op_none(a_swap);
-         //swapxy.fileinfo:=taicpu(loady).fileinfo;
-         //list.insertbefore(swapxy,insertpos);
-         //result:=true;
-       end;
+      function try_move_const(var p: tai): boolean;
+        var
+          store,
+          loady,
+          dealloc,
+          loadx: tai;
+          regx, regy: tregister;
+        begin
+          result:=false;
+          { check for:
+              const
+              store regx
+              load regy
+              dealloc regx
+              load regx
+            and change to
+              load regy
+              const
+          }
+          if not(taicpu(p).opcode in [a_i32_const,a_i64_const,a_f32_const,a_f64_const]) then
+            exit;
+          store:=nextskipping(p,[ait_comment,ait_tempalloc,ait_regalloc]);
+          regx:=NR_NO;
+          if not issimpleregstore(store,regx) then
+            exit;
+          loady:=nextskipping(store,[ait_comment,ait_tempalloc]);
+          regy:=NR_NO;
+          if not issimpleregload(loady,regy) or
+             (regx=regy) then
+            exit;
+          dealloc:=nextskipping(loady,[ait_comment,ait_tempalloc]);
+          loadx:=nextskipping(dealloc,[ait_comment,ait_tempalloc]);
+          if isregallocoftyp(dealloc,ra_dealloc,regx) and
+             issimpleregload(loadx,regx) then
+            begin
+              list.remove(p);
+              list.insertafter(p,loadx);
+              list.remove(store);
+              store.free; // no nil needed
+              list.remove(loadx);
+              loadx.free; // no nil needed
+              p:=loady;
+              result:=true;
+            end;
+        end;
 
 
       var
@@ -307,7 +283,7 @@ implementation
                 ait_instruction:
                   begin
                     if try_remove_store_dealloc_load(p) or
-                       try_swap_store_x_load(p) then
+                       try_move_const(p) then
                       begin
                         removedsomething:=true;
                         continue;
@@ -384,6 +360,9 @@ implementation
               ait_regalloc:
                   begin
                     ra := tai_regalloc(p);
+                    { the others (ra_sync etc.) only extend live ranges, and
+                      might not know the size of the register }
+                    if ra.ratype in [ra_alloc,ra_dealloc] then
                     case getregtype(ra.reg) of
                       R_INTREGISTER:
                         case getsubreg(ra.reg) of

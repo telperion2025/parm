@@ -264,6 +264,39 @@ unit opttail;
               end;
           end;
 
+        { Every call makes its own copy of an open array that is passed by value.
+          It can only be left out if the array is (a part of) the copy that this
+          call made for the same parameter, because that isn't used afterwards }
+        function needs_array_copy(call: tcallnode): boolean;
+          var
+            para: tcallparanode;
+            hp: tnode;
+          begin
+            result:=true;
+            para:=tcallparanode(call.left);
+            while assigned(para) do
+              begin
+                if (para.parasym.varspez=vs_value) and
+                   (is_open_array(para.parasym.vardef) or
+                    is_array_of_const(para.parasym.vardef)) then
+                  begin
+                    hp:=para.left;
+                    { the type of a slice is the one of its elements }
+                    while ((hp.nodetype=vecn) and
+                           (tvecnode(hp).left.resultdef.typ=arraydef) and
+                           not is_dynamic_array(tvecnode(hp).left.resultdef)) or
+                          ((hp.nodetype=typeconvn) and
+                           (ttypeconvnode(hp).convtype in [tc_equal,tc_elem_2_openarray])) do
+                      hp:=tunarynode(hp).left;
+                    if (hp.nodetype<>loadn) or
+                       (tloadnode(hp).symtableentry<>para.parasym) then
+                      exit;
+                  end;
+                para:=tcallparanode(para.right);
+              end;
+            result:=false;
+          end;
+
         function is_optimizable_recursivecall(n : tnode) : boolean;
           begin
             result:=
@@ -271,6 +304,7 @@ unit opttail;
               (tcallnode(n).procdefinition=p) and
               (not assigned(tcallnode(n).methodpointer)) and
               (not has_copyback_paras(tcallnode(n))) and
+              (not needs_array_copy(tcallnode(n))) and
               { the cleanup is skipped by the jump, so it may only release
                 temps, but not e.g. the copy of a value parameter made by
                 the caller }
@@ -458,6 +492,7 @@ unit opttail;
                         useaddr:=(paranode.parasym.varspez in [vs_var,vs_constref]) or
                           ((paranode.parasym.varspez=vs_const) and
                           paramanager.push_addr_param(paranode.parasym.varspez,paranode.parasym.vardef,p.proccalloption)) or
+                          { see needs_array_copy }
                           ((paranode.parasym.varspez=vs_value) and
                           is_open_array(paranode.parasym.vardef));
                         if useaddr then
@@ -515,7 +550,13 @@ unit opttail;
                     addstatement(nodes,copynodes);
 
                     { create goto }
+{$ifdef wasm}
+                    { WebAssembly has no goto. The call isn't part of a loop, so this
+                      continues with the loop around the whole routine }
+                    addstatement(nodes,ccontinuenode.create);
+{$else wasm}
                     addstatement(nodes,cgotonode.create(labelnode.labsym));
+{$endif wasm}
 
                     if assigned(usedcallnode.callcleanupblock) then
                       begin
@@ -545,6 +586,10 @@ unit opttail;
         oldnodes : tnode;
         i : longint;
         labelsym : tlabelsym;
+{$ifdef wasm}
+        loopnodes : tnode;
+        loopstatements : tstatementnode;
+{$endif wasm}
         returns : tfplist;
         addatreturns : boolean;
       begin
@@ -660,8 +705,18 @@ unit opttail;
                   ctemprefnode.create(acc.temp),
                   cordconstnode.create(ord(acc.op=muln),acc.def,false)));
               end;
+{$ifdef wasm}
+            labelnode.free;
+            labelnode:=nil;
+            loopnodes:=internalstatements(loopstatements);
+            addstatement(loopstatements,oldnodes);
+            addstatement(loopstatements,cbreaknode.create);
+            addstatement(s,cwhilerepeatnode.create(
+              cordconstnode.create(1,pasbool1type,false),loopnodes,true,false));
+{$else wasm}
             addstatement(s,labelnode);
             addstatement(s,oldnodes);
+{$endif wasm}
             if assigned(acc.temp) then
               begin
                 if not addatreturns then
@@ -670,8 +725,13 @@ unit opttail;
                     tabstractvarsym(acc.funcretsym).vardef,
                     cloadnode.create(acc.funcretsym,acc.funcretsym.owner)));
                 addstatement(s,ctempdeletenode.create_normal_temp(acc.temp));
+{$ifndef wasm}
                 do_firstpass(n);
+{$endif wasm}
               end;
+{$ifdef wasm}
+            do_firstpass(n);
+{$endif wasm}
 {$ifdef debug_opttail}
         writeln('====================================================================================');
         write('Tail call replaced by: ');

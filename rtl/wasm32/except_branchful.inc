@@ -24,7 +24,14 @@ Var
 {$endif FPC_HAS_FEATURE_THREADING}
   ExceptObjectStack : PExceptObject;
   ExceptTryLevel    : ObjpasInt;
+{$ifdef FPC_WASM_THREADS}
   RaisedException   : Boolean;
+{$else FPC_WASM_THREADS}
+
+var
+  { the compiler generates a check of this variable after every call }
+  RaisedException   : Boolean; public name 'FPC_WASM_RAISED_EXCEPTION';
+{$endif FPC_WASM_THREADS}
 
 {$i excreserve.inc}
 

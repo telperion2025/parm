@@ -353,7 +353,7 @@ interface
 implementation
 
     uses
-      cutils,verbose,version,globals,fmodule,ogmap;
+      cutils,verbose,cpuinfo,version,globals,fmodule,ogmap;
 
     const
       StackPointerSymStr='__stack_pointer';
@@ -2097,27 +2097,25 @@ implementation
         Writer.write(WasmModuleMagic,SizeOf(WasmModuleMagic));
         Writer.write(WasmVersion,SizeOf(WasmVersion));
 
+        { every name is preceded by a plus sign: the feature is used }
+        WriteUleb(FWasmCustomSections[wcstTargetFeatures],3+
+          ord(ts_wasm_threads in current_settings.targetswitches)+
+          ord(current_settings.fputype=fpu_simd128));
         if ts_wasm_threads in current_settings.targetswitches then
           begin
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],4);
             WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
             WriteName(FWasmCustomSections[wcstTargetFeatures],'atomics');
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
-            WriteName(FWasmCustomSections[wcstTargetFeatures],'bulk-memory');
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
-            WriteName(FWasmCustomSections[wcstTargetFeatures],'mutable-globals');
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
-            WriteName(FWasmCustomSections[wcstTargetFeatures],'sign-ext');
-          end
-        else
+          end;
+        WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
+        WriteName(FWasmCustomSections[wcstTargetFeatures],'bulk-memory');
+        WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
+        WriteName(FWasmCustomSections[wcstTargetFeatures],'mutable-globals');
+        WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
+        WriteName(FWasmCustomSections[wcstTargetFeatures],'sign-ext');
+        if current_settings.fputype=fpu_simd128 then
           begin
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],3);
             WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
-            WriteName(FWasmCustomSections[wcstTargetFeatures],'bulk-memory');
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
-            WriteName(FWasmCustomSections[wcstTargetFeatures],'mutable-globals');
-            WriteUleb(FWasmCustomSections[wcstTargetFeatures],$2B);
-            WriteName(FWasmCustomSections[wcstTargetFeatures],'sign-ext');
+            WriteName(FWasmCustomSections[wcstTargetFeatures],'simd128');
           end;
 
         { Write the producers section:
@@ -6408,6 +6406,9 @@ implementation
 
         objsym:=exesym.ObjSymbol;
         Sec:=objsym.objsection;
+        { removed, because nothing calls it }
+        if not assigned(Sec) or not assigned(Sec.Data) then
+          exit;
         Sec.Size:=0;
         Sec.Data.reset;
 
