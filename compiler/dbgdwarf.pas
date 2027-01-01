@@ -532,6 +532,18 @@ implementation
                               TDebugInfoDwarf
 ****************************************************************************}
 
+    { The debugger on macOS is lldb, which was made for C. It ignores
+      DW_AT_data_location, so that it shows strings and dynamic arrays as
+      garbage, and it crashes on set types, interfaces, and fields that are a
+      function instead of a pointer to one. It also distinguishes
+      capitals, so a debugger for Pascal can only find a name if it knows how it
+      is written here. So describe the types there as DWARF 2 does, with the
+      names in capitals, like dbgllvm. }
+    function types_for_lldb: boolean;
+      begin
+        result:=target_info.system in systems_darwin;
+      end;
+
     procedure TDebugInfoDwarf.StartAbbrevSearch;
       begin
         CurrentSearchTreeItem:=AbbrevSearchTree;
@@ -2042,7 +2054,7 @@ implementation
         end;
 
       var
-        proc : tasmlabel;
+        proc, procptr : tasmlabel;
 
       begin
         if not def.is_addressonly then
@@ -2052,6 +2064,8 @@ implementation
               current_asmdata.getglobaldatalabel(proc)
             else
               current_asmdata.getaddrlabel(proc);
+            if types_for_lldb then
+              current_asmdata.getaddrlabel(procptr);
             append_entry(DW_TAG_structure_type,true,[
               DW_AT_byte_size,DW_FORM_data1,2*sizeof(pint)
             ]);
@@ -2064,7 +2078,10 @@ implementation
               ]);
             current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(ord(DW_OP_plus_uconst)));
             current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_uleb128bit(0));
-            append_labelentry_ref(DW_AT_type,proc);
+            if types_for_lldb then
+              append_labelentry_ref(DW_AT_type,procptr)
+            else
+              append_labelentry_ref(DW_AT_type,proc);
             finish_entry;
 
             { self entry }
@@ -2079,6 +2096,14 @@ implementation
 
             finish_children;
 
+            if types_for_lldb then
+              begin
+                current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(procptr,0));
+                append_entry(DW_TAG_pointer_type,false,[]);
+                append_labelentry_ref(DW_AT_type,proc);
+                finish_entry;
+              end;
+
             if proc.bind=AB_GLOBAL then
               current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create_global(proc,0))
             else
@@ -2086,7 +2111,17 @@ implementation
             doappend;
           end
         else
-          doappend;
+          begin
+            if types_for_lldb then
+              begin
+                current_asmdata.getaddrlabel(proc);
+                append_entry(DW_TAG_pointer_type,false,[]);
+                append_labelentry_ref(DW_AT_type,proc);
+                finish_entry;
+                current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(proc,0));
+              end;
+            doappend;
+          end;
       end;
 
 
@@ -3538,7 +3573,9 @@ implementation
               internalerror(2009031404);
             appendsym_var_with_name_type_offset(list,tabstractnormalvarsym(tosym),symname(sym, false),sym.propdef,offset,[])
           end
-        else
+        { lldb calculates wrong offsets for the fields of a class if a member
+          overlaps another one }
+        else if not types_for_lldb then
           appendsym_fieldvar_with_name_offset(list,tfieldvarsym(tosym),symname(sym, false),sym.propdef,offset)
     end;
 
@@ -4655,8 +4692,10 @@ implementation
       var
         lab: tasmlabel;
       begin
-        if force_tag_set or
-           (ds_dwarf_sets in current_settings.debugswitches) then
+        { -gw3 switches ds_dwarf_sets on }
+        if not types_for_lldb and
+           (force_tag_set or
+            (ds_dwarf_sets in current_settings.debugswitches)) then
           begin
             { current (20070704 -- patch was committed on 20060513) gdb cvs supports set types }
 
@@ -4760,10 +4799,9 @@ implementation
 
     procedure tdebuginfodwarf3.appenddef_array(list: tasmlist; def: tarraydef);
       begin
-        { lldb, the debugger on macOS, ignores DW_AT_data_location, and shows an
-          array without an upper bound as empty -> do the same as dbgllvm: a
-          pointer to the first element, and two elements for an open array }
-        if (target_info.system in systems_darwin) and
+        { in C, a dynamic array is a pointer to its first element. lldb shows an
+          array without an upper bound as empty, so an open array gets two }
+        if types_for_lldb and
            is_special_array(def) then
           begin
             if is_dynamic_array(def) then
@@ -4947,8 +4985,7 @@ implementation
 
       begin
         if (ds_dwarf_cpp in current_settings.debugswitches) or
-           { the debugger there is lldb, which ignores DW_AT_data_location }
-           (target_info.system in systems_darwin) then
+           types_for_lldb then
           begin
             // At least LLDB 6.0.0 does not like this implementation of string types.
             // Call the inherited DWARF 2 implementation, which works fine.
@@ -4985,6 +5022,11 @@ implementation
 
     procedure TDebugInfoDwarf3.appenddef_file(list:TAsmList;def: tfiledef);
       begin
+        if types_for_lldb then
+          begin
+            inherited;
+            exit;
+          end;
         if assigned(def.typesym) then
           append_entry(DW_TAG_file_type,false,[
             DW_AT_name,DW_FORM_string,symname(def.typesym, false)+#0,
@@ -5001,7 +5043,8 @@ implementation
 
     procedure TDebugInfoDwarf3.appenddef_formal(list:TAsmList;def: tformaldef);
       begin
-        if (ds_dwarf_cpp in current_settings.debugswitches) then
+        if (ds_dwarf_cpp in current_settings.debugswitches) or
+           types_for_lldb then
           begin
             // Do not use DW_TAG_unspecified_type for C++ simulation.
             // At least LLDB 3.9.0 crashes in such case.
@@ -5085,6 +5128,11 @@ implementation
         n: integer;
 
       begin
+        if types_for_lldb then
+          begin
+            inherited;
+            exit;
+          end;
         case def.objecttype of
           odt_objcclass,
           odt_objcprotocol:
@@ -5147,11 +5195,21 @@ implementation
 
     procedure TDebugInfoDwarf3.appenddef_set(list:TAsmList;def: tsetdef);
       begin
+        if types_for_lldb then
+          begin
+            inherited;
+            exit;
+          end;
         appenddef_set_intern(list,def,true);
       end;
 
     procedure TDebugInfoDwarf3.appenddef_undefined(list:TAsmList;def: tundefineddef);
       begin
+        if types_for_lldb then
+          begin
+            inherited;
+            exit;
+          end;
         { ??? can a undefined def have a typename ? }
         if assigned(def.typesym) then
           append_entry(DW_TAG_unspecified_type,false,[
@@ -5204,6 +5262,11 @@ implementation
         lbl: tasmlabel;
         idx: integer;
       begin
+        if types_for_lldb then
+          begin
+            inherited;
+            exit;
+          end;
         { it could be done with DW_TAG_variant for the union part (if that info was available)
           now we do it manually for variants (MWE) }
 
@@ -5268,7 +5331,10 @@ implementation
 
     function TDebugInfoDwarf3.symdebugname(sym: tsym): String;
       begin
-        Result:=sym.realname;
+        if types_for_lldb then
+          Result:=inherited symdebugname(sym)
+        else
+          Result:=sym.realname;
       end;
 
 
