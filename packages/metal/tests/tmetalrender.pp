@@ -94,33 +94,33 @@ begin
       Texture[X,Y]:=(X*4) shl 16 or (Y*8) shl 8 or ((X+Y)*2);
   Texture.Update;
 
-  Draw(Sphere,Translation(0,0,-4),Material(0.9,0.5,0.2),2,10,'sphere');
+  Draw(Sphere,Translation(0,0,-4),Material(0.9,0.5,0.2),2,3,'sphere');
   N:=0;
   for I:=0 to Width*Height-1 do
     if Metal.Pixels[I]=Background then
       Inc(N);
   Check((N>Width*Height div 4) and (N<Width*Height*9 div 10),'background');
-  Draw(Sphere,Translation(0,0,-4)*Scaling(1,0.4,1.5),Material(0.3,0.5,1,0.8),3,10,'highlight, scaled');
-  Draw(Torus,Translation(0,0,-4)*Scaling(-1,1,1)*RotationX(1),Material(0.3,0.9,0.4,0.5),3,15,'mirrored');
-  Draw(Torus,Translation(0.3,0.2,-0.9),Material(0.3,0.9,0.4,0.5),3,15,'cut off at the near plane');
+  Draw(Sphere,Translation(0,0,-4)*Scaling(1,0.4,1.5),Material(0.3,0.5,1,0.8),3,3,'highlight, scaled');
+  Draw(Torus,Translation(0,0,-4)*Scaling(-1,1,1)*RotationX(1),Material(0.3,0.9,0.4,0.5),3,3,'mirrored');
+  Draw(Torus,Translation(0.3,0.2,-0.9),Material(0.3,0.9,0.4,0.5),3,3,'cut off at the near plane');
   Shiny:=Material(1,1,1,0,Texture);
-  Draw(Plane,Translation(0,0,-5)*RotationX(Pi/2),Shiny,6,15,'texture');
-  Draw(Plane,Translation(0,-1,-4),Shiny,24,40,'texture, seen from the side');
+  Draw(Plane,Translation(0,0,-5)*RotationX(Pi/2),Shiny,6,3,'texture');
+  Draw(Plane,Translation(0,-1,-4),Shiny,24,3,'texture, seen from the side');
   Draw(Plane,Translation(0,0,-5)*RotationX(-Pi/2),Shiny,0,0,'the back can''t be seen');
   Shiny.TwoSided:=True;
-  Draw(Plane,Translation(0,0,-5)*RotationX(-Pi/2),Shiny,6,15,'two sides');
+  Draw(Plane,Translation(0,0,-5)*RotationX(-Pi/2),Shiny,6,3,'two sides');
 
   { a mesh and a texture that were changed }
   Texture[5,5]:=$FFFFFF;
   for I:=0 to 31 do
     Texture[I,I]:=$FFFFFF;
   Texture.Update;
-  Draw(Plane,Translation(0,0,-5)*RotationX(Pi/2),Material(1,1,1,0,Texture),12,20,'changed texture');
+  Draw(Plane,Translation(0,0,-5)*RotationX(Pi/2),Material(1,1,1,0,Texture),12,3,'changed texture');
   Plane.AddVertex(Vec3(-2,0,2),Vec3(0,1,0),0,0);
   Plane.AddVertex(Vec3(2,0,2),Vec3(0,1,0),0,0);
   Plane.AddVertex(Vec3(0,0,3),Vec3(0,1,0),0,0);
   Plane.AddTriangle(Plane.VertexCount-3,Plane.VertexCount-1,Plane.VertexCount-2);
-  Draw(Plane,Translation(0,0,-8)*RotationX(Pi/2),Material(1,0.5,1),2,10,'changed mesh');
+  Draw(Plane,Translation(0,0,-8)*RotationX(Pi/2),Material(1,0.5,1),2,3,'changed mesh');
   Texture.Free;
   Torus.Free;
   Plane.Free;
@@ -200,7 +200,7 @@ begin
       Scene.Draw(Metal,I*0.7);
       Metal.EndFrame;
       if I mod 3=0 then
-        Compare(Format('scene %d',[I]),24,60);
+        Compare(Format('scene %d',[I]),24,5);
     end;
   Scene.Free;
 end;
@@ -236,7 +236,7 @@ begin
   Metal.Samples:=4;
   TestInstances;
   Empty:=TSoftMesh.CreateSphere(1,48,32);
-  Draw(Empty,Translation(0,0,-4),Material(0.9,0.5,0.2),2,40,'sphere with smooth edges');
+  Draw(Empty,Translation(0,0,-4),Material(0.9,0.5,0.2),2,10,'sphere with smooth edges');
   Empty.Free;
   Metal.Free;
   Soft.Free;
