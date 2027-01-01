@@ -112,6 +112,9 @@ implementation
       begin
         result:=true;
         value:=aplan.values[v];
+        { the additions take so long that the rest hardly matters }
+        if value.ordered then
+          exit(false);
         case value.op of
           { division by zero, overflows and invalid operations raise exceptions, also
             if the result is not needed }
@@ -125,7 +128,7 @@ implementation
           vo_wmul:
             result:=(value.size=8) and (not value.signed or hassse41);
           vo_shl,vo_shr:
-            result:=value.size<>1;
+            result:=(value.size<>1) and not value.signed;
           vo_abs:
             result:=(value.size<>8) or hassse42;
           vo_min,vo_max,vo_cmpgt,vo_cmpge:

@@ -58,6 +58,7 @@ interface
         procedure foldreduction(v,n,m : longint);
         procedure finishreduction(v,n : longint);
         procedure combine(v : longint;d,a,b : longint);
+        procedure orderedsum(v : longint);
         procedure operation(v : longint);
         procedure vectorloop(n : longint);
        public
@@ -298,6 +299,9 @@ implementation
               vo_splat:
                 loadsplat(v);
               vo_phi:
+                if plan.values[v].ordered then
+                  loadsplat(v)
+                else
                 case plan.values[v].redop of
                   vo_min,vo_max:
                     begin
@@ -412,6 +416,16 @@ implementation
         value:=plan.values[v];
         p:=params[value.imm];
         size:=p.resultdef;
+        if value.ordered then
+          begin
+            d:=whole(regs[v][0]);
+            if value.size=4 then
+              setsubreg(d,R_SUBMMS)
+            else
+              setsubreg(d,R_SUBMMD);
+            hlcg.a_loadmm_reg_loc(list,size,size,d,p.location,mms_movescalar);
+            exit;
+          end;
         if n*value.size<16 then
           begin
             { the instructions below would include lanes that aren't used }
@@ -532,6 +546,93 @@ implementation
       end;
 
 
+    { Adds the items of all lanes to the sum of which v is the last operation, in the
+      order of the iterations. A cpu does this faster if the additions, which have to
+      wait for each other, are not mixed with other instructions. }
+    procedure taarch64vecloopnode.orderedsum(v : longint);
+      var
+        links : array of longint;
+        pending : array of record
+          op : tasmop;
+          reg : tregister;
+        end;
+        cnt,temps,maxtemps,size,perreg : longint;
+        scalarsub,indexsub : tsubregister;
+        sum : tregister;
+
+      procedure flush;
+        var
+          i : longint;
+        begin
+          for i:=0 to cnt-1 do
+            op3(pending[i].op,sum,sum,pending[i].reg);
+          cnt:=0;
+          temps:=0;
+        end;
+
+      var
+        h,i,j,lane,nr : longint;
+        d : tregister;
+      begin
+        size:=plan.values[v].size;
+        if size=4 then
+          begin
+            scalarsub:=R_SUBMMS;
+            indexsub:=R_SUBMMS1;
+          end
+        else
+          begin
+            scalarsub:=R_SUBMMD;
+            indexsub:=R_SUBMMD1;
+          end;
+        sum:=newreg(R_MMREGISTER,physical(regs[v][0]),scalarsub);
+        perreg:=16 div size;
+        maxtemps:=0;
+        while (maxtemps<vec_max_regs_per_value-1) and (regs[v][maxtemps+1]<>vec_no_register) do
+          inc(maxtemps);
+        { the operations of one iteration, the first one last }
+        links:=nil;
+        h:=v;
+        repeat
+          setlength(links,length(links)+1);
+          links[high(links)]:=h;
+          h:=plan.values[h].a;
+        until h=plan.values[v].home;
+        setlength(pending,length(links)*lanes);
+        cnt:=0;
+        temps:=0;
+        for i:=0 to lanes-1 do
+          begin
+            lane:=i;
+            if plan.backward then
+              lane:=lanes-1-i;
+            for j:=high(links) downto 0 do
+              begin
+                h:=plan.values[links[j]].b;
+                nr:=regs[h][lane div perreg];
+                if lane mod perreg=0 then
+                  d:=newreg(R_MMREGISTER,physical(nr),scalarsub)
+                else
+                  begin
+                    if temps=maxtemps then
+                      flush;
+                    inc(temps);
+                    d:=newreg(R_MMREGISTER,physical(regs[v][temps]),scalarsub);
+                    list.concat(taicpu.op_reg_indexedreg(A_DUP,d,
+                      newreg(R_MMREGISTER,physical(nr),indexsub),lane mod perreg));
+                  end;
+                if plan.values[links[j]].op=vo_fsub then
+                  pending[cnt].op:=A_FSUB
+                else
+                  pending[cnt].op:=A_FADD;
+                pending[cnt].reg:=d;
+                inc(cnt);
+              end;
+          end;
+        flush;
+      end;
+
+
     procedure taarch64vecloopnode.operation(v : longint);
       var
         value : tvecvalue;
@@ -583,6 +684,12 @@ implementation
 
       begin
         value:=plan.values[v];
+        if value.ordered then
+          begin
+            if plan.values[value.home].chainend=v then
+              orderedsum(v);
+            exit;
+          end;
         cnt:=plan.regcount(v,lanes);
         size:=value.size;
         case value.op of
@@ -651,7 +758,7 @@ implementation
               if value.op=vo_shl then
                 op:=A_SHL
               else
-                op:=A_USHR;
+                op:=su(A_SSHR,A_USHR);
               for i:=0 to cnt-1 do
                 if value.imm=0 then
                   move(regs[v][i],regs[value.a][i])
@@ -834,7 +941,7 @@ implementation
         if plan.restlanes<>0 then
           begin
             for v:=0 to plan.count-1 do
-              if plan.values[v].live and (plan.values[v].op=vo_phi) then
+              if plan.values[v].live and (plan.values[v].op=vo_phi) and not plan.values[v].ordered then
                 begin
                   mergereductions(v,plan.regcount(v,last),plan.regcount(v,plan.restlanes));
                   if plan.restlanes*plan.values[v].size<16 then
@@ -857,7 +964,8 @@ implementation
         for v:=0 to plan.count-1 do
           if plan.values[v].live and (plan.values[v].op=vo_phi) then
             begin
-              mergereductions(v,plan.regcount(v,last),1);
+              if not plan.values[v].ordered then
+                mergereductions(v,plan.regcount(v,last),1);
               finishreduction(v,usedlanes(v,last));
             end;
 
