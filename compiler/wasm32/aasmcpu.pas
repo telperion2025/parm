@@ -1568,8 +1568,8 @@ uses
     procedure tai_wasmstruc_loop.ConvertToBr(list: TAsmList);
       begin
         list.concat(tai_label.create(GetLabel));
+        { a loop is only repeated by a branch to its label; the code that reaches its end leaves it }
         list.concatList(inner_asmlist);
-        list.concat(taicpu.op_sym(a_br,GetLabel));
       end;
 
     procedure tai_wasmstruc_loop.ConvertToFlatList(l: TAsmList);

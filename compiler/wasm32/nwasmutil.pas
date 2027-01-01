@@ -127,6 +127,10 @@ implementation
                     its implementation (circular unit dependency) }
                   if (u<>current_module) and (proc.owner.symtabletype=localsymtable) then
                     continue;
+                  { the methods of interfaces (also of function references) have no code of
+                    their own, and can have an owner that isn't part of a mangled name }
+                  if is_interface(proc.struct) then
+                    continue;
                   if (po_external in proc.procoptions) and (po_has_importdll in proc.procoptions) then
                     WriteImportDll(list,proc)
                   else if not proc.owner.iscurrentunit or (po_external in proc.procoptions) then

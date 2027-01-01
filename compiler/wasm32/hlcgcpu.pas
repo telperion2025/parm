@@ -150,6 +150,8 @@ uses
 
       procedure g_procdef(list:TAsmList;pd: tprocdef;is_forward: Boolean);
       procedure g_maybe_checkforexceptions(list:TasmList); override;
+      procedure g_copyvaluepara_openarray(list : TAsmList;const ref:treference;const lenloc:tlocation;arrdef: tarraydef;destreg:tregister);override;
+      procedure g_releasevaluepara_openarray(list : TAsmList;arrdef: tarraydef;const l:tlocation);override;
       procedure g_load_check_simple(list: TAsmList; const ref: treference; size: aint);
 
       procedure a_load_stack_reg(list : TAsmList;size: tdef;reg: tregister);
@@ -471,12 +473,91 @@ implementation
 
 
   function thlcgwasm.a_call_reg(list: TAsmList; pd: tabstractprocdef; reg: tregister; const paras: array of pcgpara): tcgpara;
+    var
+      functype: TWasmFuncType;
+
+    function parentfp_index: longint;
+      var
+        i: longint;
+      begin
+        for i:=0 to pd.paras.count-1 do
+          if vo_is_parentfp in tparavarsym(pd.paras[i]).varoptions then
+            exit(i);
+        result:=-1;
+      end;
+
+    { A nested procedure variable can also contain a routine that isn't nested. Its frame pointer
+      is nil then. Such a routine does not have a parameter for it, and the type of an indirect
+      call has to be the one of the routine. }
+    function call_nested_procvar: boolean;
+      var
+        fpindex, i: longint;
+        regs: array of tregister;
+        params: TWasmResultType;
+
+      procedure call(withfp: boolean);
+        var
+          i: longint;
+          calltype: TWasmFuncType;
+        begin
+          calltype:=TWasmFuncType.Create([],functype.results);
+          for i:=0 to high(regs) do
+            if withfp or (i<>fpindex) then
+              begin
+                list.Concat(taicpu.op_reg(a_local_get,regs[i]));
+                calltype.add_param(params[i]);
+              end;
+          list.Concat(taicpu.op_reg(a_local_get,reg));
+          list.Concat(taicpu.op_functype(a_call_indirect,calltype));
+        end;
+
+      begin
+        result:=false;
+        if (pd.typ<>procvardef) or not is_nested_pd(pd) then
+          exit;
+        fpindex:=parentfp_index;
+        if fpindex<0 then
+          exit;
+        params:=functype.params;
+        regs:=nil;
+        setlength(regs,length(params));
+        for i:=0 to high(params) do
+          case params[i] of
+            wbt_i32:
+              regs[i]:=cg.getintregister(list,OS_32);
+            wbt_i64:
+              regs[i]:=cg.getintregister(list,OS_64);
+            wbt_f32:
+              regs[i]:=cg.getfpuregister(list,OS_F32);
+            wbt_f64:
+              regs[i]:=cg.getfpuregister(list,OS_F64);
+            else
+              exit;
+          end;
+        for i:=high(params) downto 0 do
+          list.Concat(taicpu.op_reg(a_local_set,regs[i]));
+        list.Concat(taicpu.op_reg(a_local_get,regs[fpindex]));
+        list.Concat(taicpu.op_functype(a_if,TWasmFuncType.Create([],functype.results)));
+        call(true);
+        list.Concat(taicpu.op_none(a_else));
+        call(false);
+        list.Concat(taicpu.op_none(a_end_if));
+        result:=true;
+      end;
+
     begin
-      a_load_reg_stack(list, ptrsinttype, reg);
       if pd.typ=procvardef then
-        current_asmdata.CurrAsmList.Concat(taicpu.op_functype(a_call_indirect,tcpuprocvardef(pd).create_functype))
+        functype:=tcpuprocvardef(pd).create_functype
       else
-        current_asmdata.CurrAsmList.Concat(taicpu.op_functype(a_call_indirect,tcpuprocdef(pd).create_functype));
+        functype:=tcpuprocdef(pd).create_functype;
+      if call_nested_procvar then
+        begin
+          functype.free;
+          result:=hlcg.get_call_result_cgpara(pd, nil);
+          exit;
+        end;
+      a_load_reg_stack(list, ptrsinttype, reg);
+      current_asmdata.CurrAsmList.Concat(taicpu.op_functype(a_call_indirect,functype));
       decstack(list,1);
       result:=hlcg.get_call_result_cgpara(pd, nil);
     end;
@@ -671,7 +752,11 @@ implementation
                   begin
                     { not = xor -1 for integer }
                     a_load_const_stack(list,s32inttype,high(cardinal),R_INTREGISTER);
-                    op:=OP_XOR;
+                    list.concat(taicpu.op_none(a_i32_xor));
+                    decstack(list,1);
+                    { op stays OP_NOT, so that the bits above a smaller type are cleared below }
+                    maybe_adjust_op_result(list,op,size);
+                    exit;
                   end
                 else if op=OP_NEG then
                   begin
@@ -1529,7 +1614,9 @@ implementation
     var
       tmpref: treference;
     begin
-      if is_methodptr_like_type(tosize) and (loc.loc in [LOC_REGISTER,LOC_CREGISTER]) then
+      { the value can also be a 64-bit integer that was typecasted to such a record: one register }
+      if is_methodptr_like_type(tosize) and (loc.loc in [LOC_REGISTER,LOC_CREGISTER]) and
+         (loc.registerhi<>NR_NO) then
         begin
           tmpref:=ref;
           a_load_reg_ref(list,voidcodepointertype,voidcodepointertype,loc.register,tmpref);
@@ -2234,7 +2321,11 @@ implementation
       begin
         result:=
           (localsize<>0) or
-          (current_procinfo.flags*[pi_uses_exceptions,pi_needs_implicit_finally,pi_has_implicit_finally,pi_has_assembler_block]<>[]) or
+          { see g_copyvaluepara_openarray }
+          (pi_has_open_array_parameter in current_procinfo.flags) or
+          ((current_procinfo.flags*[pi_uses_exceptions,pi_needs_implicit_finally,pi_has_implicit_finally,pi_has_assembler_block]<>[]) and
+           { pure assembler routines have to do this themselves }
+           not(po_assembler in pd.procoptions)) or
           (pd.base_pointer_ref.base=NR_LOCAL_STACK_POINTER_REG) or
           uses_frame_pointer;
       end;
@@ -2650,6 +2741,61 @@ implementation
     begin
       if not pd.is_generic then
         list.Concat(tai_functype.create(pd.mangledname,tcpuprocdef(pd).create_functype,is_forward));
+    end;
+
+  procedure thlcgwasm.g_copyvaluepara_openarray(list: TAsmList; const ref: treference; const lenloc: tlocation; arrdef: tarraydef; destreg: tregister);
+    var
+      sizereg,sourcereg,lenreg: tregister;
+      cgpara1,cgpara2,cgpara3: TCGPara;
+      ptrarrdef: tdef;
+      pd: tprocdef;
+    begin
+      { The copy is allocated on the linear stack. The locals are addressed with the
+        frame pointer, and the exit code restores the stack pointer, also if the
+        routine is left because of an exception. }
+      include(current_procinfo.flags,pi_has_open_array_parameter);
+
+      ptrarrdef:=cpointerdef.getreusable(arrdef);
+      lenreg:=getintregister(list,sizesinttype);
+      a_load_loc_reg(list,sizesinttype,sizesinttype,lenloc,lenreg);
+      sizereg:=getintregister(list,sizesinttype);
+      a_op_const_reg_reg(list,OP_ADD,sizesinttype,1,lenreg,sizereg);
+      a_op_const_reg(list,OP_IMUL,sizesinttype,arrdef.elesize,sizereg);
+      sourcereg:=getaddressregister(list,ptrarrdef);
+      a_loadaddr_ref_reg(list,arrdef,ptrarrdef,ref,sourcereg);
+
+      { destination:=(stack pointer-size) and not(15) }
+      list.Concat(taicpu.op_sym(a_global_get,RefStackPointerSym));
+      incstack(list,1);
+      a_op_reg_stack(list,OP_SUB,sizesinttype,sizereg);
+      a_op_const_stack(list,OP_AND,sizesinttype,-16);
+      a_load_stack_reg(list,ptrarrdef,destreg);
+      a_load_reg_stack(list,ptrarrdef,destreg);
+      list.Concat(taicpu.op_sym(a_global_set,RefStackPointerSym));
+      decstack(list,1);
+
+      pd:=search_system_proc('MOVE');
+      cgpara1.init;
+      cgpara2.init;
+      cgpara3.init;
+      paramanager.getcgtempparaloc(list,pd,1,cgpara1);
+      paramanager.getcgtempparaloc(list,pd,2,cgpara2);
+      paramanager.getcgtempparaloc(list,pd,3,cgpara3);
+      a_load_reg_cgpara(list,ptrarrdef,sourcereg,cgpara1);
+      a_load_reg_cgpara(list,ptrarrdef,destreg,cgpara2);
+      a_load_reg_cgpara(list,sizesinttype,sizereg,cgpara3);
+      paramanager.freecgpara(list,cgpara3);
+      paramanager.freecgpara(list,cgpara2);
+      paramanager.freecgpara(list,cgpara1);
+      g_call_system_proc(list,pd,[@cgpara1,@cgpara2,@cgpara3],nil).resetiftemp;
+      cgpara3.done;
+      cgpara2.done;
+      cgpara1.done;
+    end;
+
+  procedure thlcgwasm.g_releasevaluepara_openarray(list: TAsmList; arrdef: tarraydef; const l: tlocation);
+    begin
+      { the copy is on the stack }
     end;
 
   procedure thlcgwasm.g_maybe_checkforexceptions(list: TasmList);

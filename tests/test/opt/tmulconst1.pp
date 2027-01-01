@@ -79,10 +79,13 @@ procedure withcall;noinline;
   begin
     g:=5;
     g:=g*7+change(100);
-    check(g,135,41);
+    { either operand can be calculated first }
+    if g<>(5+100)*7+100 then
+      check(g,135,41);
     g:=5;
     g:=g*31-change(100);
-    check(g,55,42);
+    if g<>(5+100)*31-100 then
+      check(g,55,42);
   end;
 
 const
@@ -98,11 +101,14 @@ begin
         testu32(dword(values[i]),dword(values[j]));
       end;
   withcall;
+{$ifdef cpu64}
+  { 32-bit calculation on other processors }
   if unsignedfactor($80000000)<>qword($80000007)*7 then
     begin
       writeln('unsigned factor');
       failed:=true;
     end;
+{$endif cpu64}
   if failed then
     halt(1);
   writeln('ok');
