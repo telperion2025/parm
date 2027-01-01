@@ -471,6 +471,133 @@ end;
 {$endif FPC_SYSTEM_HAS_FILLCHAR}
 
 
+{$ifndef FPC_SYSTEM_HAS_FILLWORD}
+{$define FPC_SYSTEM_HAS_FILLWORD}
+Procedure FillWord(var x;count:SizeInt;value:word); assembler; nostackframe;
+{ x0 = x, x1 = count, w2 = value }
+asm
+  cmp x1, #0
+  b.le .LFillWordDone
+  lsl x1, x1, #1
+  add x3, x0, x1
+  cmp x1, #16
+  b.lt .LFillWordSmall
+  dup v0.8h, w2
+  cmp x1, #64
+  b.lt .LFillWordMedium
+  // 64 bytes at a time, the last 64 bytes overlap
+  sub x4, x3, #64
+.LFillWordLoop:
+  stp q0, q0, [x0]
+  stp q0, q0, [x0, #32]
+  add x0, x0, #64
+  cmp x0, x4
+  b.lo .LFillWordLoop
+  stp q0, q0, [x4]
+  stp q0, q0, [x4, #32]
+  ret
+.LFillWordMedium:
+  str q0, [x0]
+  stur q0, [x3, #-16]
+  cmp x1, #32
+  b.le .LFillWordDone
+  str q0, [x0, #16]
+  stur q0, [x3, #-32]
+  ret
+.LFillWordSmall:
+  strh w2, [x0]
+  add x0, x0, #2
+  cmp x0, x3
+  b.lo .LFillWordSmall
+.LFillWordDone:
+end;
+{$endif FPC_SYSTEM_HAS_FILLWORD}
+
+
+{$ifndef FPC_SYSTEM_HAS_FILLDWORD}
+{$define FPC_SYSTEM_HAS_FILLDWORD}
+Procedure FillDWord(var x;count:SizeInt;value:dword); assembler; nostackframe;
+{ x0 = x, x1 = count, w2 = value }
+asm
+  cmp x1, #0
+  b.le .LFillDWordDone
+  lsl x1, x1, #2
+  add x3, x0, x1
+  cmp x1, #16
+  b.lt .LFillDWordSmall
+  dup v0.4s, w2
+  cmp x1, #64
+  b.lt .LFillDWordMedium
+  // 64 bytes at a time, the last 64 bytes overlap
+  sub x4, x3, #64
+.LFillDWordLoop:
+  stp q0, q0, [x0]
+  stp q0, q0, [x0, #32]
+  add x0, x0, #64
+  cmp x0, x4
+  b.lo .LFillDWordLoop
+  stp q0, q0, [x4]
+  stp q0, q0, [x4, #32]
+  ret
+.LFillDWordMedium:
+  str q0, [x0]
+  stur q0, [x3, #-16]
+  cmp x1, #32
+  b.le .LFillDWordDone
+  str q0, [x0, #16]
+  stur q0, [x3, #-32]
+  ret
+.LFillDWordSmall:
+  // 1 to 3 values: the first, the last and the one in the middle
+  lsr x4, x1, #3
+  str w2, [x0]
+  str w2, [x0, x4, lsl #2]
+  stur w2, [x3, #-4]
+.LFillDWordDone:
+end;
+{$endif FPC_SYSTEM_HAS_FILLDWORD}
+
+
+{$ifndef FPC_SYSTEM_HAS_FILLQWORD}
+{$define FPC_SYSTEM_HAS_FILLQWORD}
+Procedure FillQWord(var x;count:SizeInt;value:qword); assembler; nostackframe;
+{ x0 = x, x1 = count, x2 = value }
+asm
+  cmp x1, #0
+  b.le .LFillQWordDone
+  lsl x1, x1, #3
+  add x3, x0, x1
+  cmp x1, #16
+  b.lt .LFillQWordSmall
+  dup v0.2d, x2
+  cmp x1, #64
+  b.lt .LFillQWordMedium
+  // 64 bytes at a time, the last 64 bytes overlap
+  sub x4, x3, #64
+.LFillQWordLoop:
+  stp q0, q0, [x0]
+  stp q0, q0, [x0, #32]
+  add x0, x0, #64
+  cmp x0, x4
+  b.lo .LFillQWordLoop
+  stp q0, q0, [x4]
+  stp q0, q0, [x4, #32]
+  ret
+.LFillQWordMedium:
+  str q0, [x0]
+  stur q0, [x3, #-16]
+  cmp x1, #32
+  b.le .LFillQWordDone
+  str q0, [x0, #16]
+  stur q0, [x3, #-32]
+  ret
+.LFillQWordSmall:
+  str x2, [x0]
+.LFillQWordDone:
+end;
+{$endif FPC_SYSTEM_HAS_FILLQWORD}
+
+
 {$ifndef FPC_SYSTEM_HAS_INDEXBYTE}
 {$define FPC_SYSTEM_HAS_INDEXBYTE}
 function IndexByte(Const buf;len:SizeInt;b:byte):SizeInt; assembler; nostackframe;

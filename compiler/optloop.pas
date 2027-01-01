@@ -338,17 +338,23 @@ unit optloop;
       end;
 
 
-{$ifdef neighbourpointers}
-    { is n an array in memory whose address doesn't change in the loop? }
+    { is n an array or a record in memory whose address doesn't change in the loop? }
     function has_fixed_address(loop, n: tnode): boolean;
       var
         sym: tabstractvarsym;
       begin
         result:=false;
-        if (n.resultdef.typ<>arraydef) or
-           is_special_array(n.resultdef) or
-           is_packed_array(n.resultdef) then
-          exit;
+        case n.resultdef.typ of
+          arraydef:
+            if is_special_array(n.resultdef) or
+               is_packed_array(n.resultdef) then
+              exit;
+          recorddef:
+            if is_packed_record_or_object(n.resultdef) then
+              exit;
+          else
+            exit;
+        end;
         case n.nodetype of
           loadn:
             begin
@@ -363,12 +369,15 @@ unit optloop;
             result:=has_fixed_address(loop,tvecnode(n).left) and
               not(cs_check_range in n.localswitches) and
               is_loop_invariant(loop,tvecnode(n).right);
+          subscriptn:
+            result:=has_fixed_address(loop,tsubscriptnode(n).left);
           else
             ;
         end;
       end;
 
 
+{$ifdef neighbourpointers}
     { is n an element of an array next to the one selected by the loop variable? }
     function toptimizeinductionvariablescontext.getneighbour(n: tnode; out offset: asizeint): boolean;
       var
@@ -675,8 +684,9 @@ unit optloop;
                 not(nf_modify in tvecnode(n).right.flags) and
                 { direct array access? }
                 ((tvecnode(n).left.nodetype=loadn) or
-                { ... or loop invariant expression? }
-                is_loop_invariant(currforloop,tvecnode(n).right))
+                { ... or an array whose address doesn't change? }
+                 (not(cs_check_range in n.localswitches) and
+                  has_fixed_address(currforloop,tvecnode(n).left)))
 {$if not (defined(cpu16bitalu) or defined(cpu8bitalu))}
                 { removing the multiplication is only worth the
                   effort if it's not a simple shift }

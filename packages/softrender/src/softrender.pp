@@ -1484,7 +1484,7 @@ var
   C : TColorChunk;
   Row,Value : array[TAttribute] of Double;
   At : TAttribute;
-  X,Y,XEnd,Count,Padded,Level,LevelShift,W0,H0,Shift : Integer;
+  X,Y,XEnd,Count,Padded,Half,Level,LevelShift,W0,H0,Shift : Integer;
   YC,XLong,XShort,Left,Right : Double;
   Z,U,V,UX,VX,UY,VY,Rho : Double;
   PixelRow : PLongWord;
@@ -1540,9 +1540,10 @@ begin
                 if Assigned(T.Texture) then
                   begin
                     { how many texels is the next pixel away, in the middle of the chunk? }
-                    Z:=W[Count div 2];
-                    U:=(Value[atU]+T.G[atU].DX*(Count div 2))*Z;
-                    V:=(Value[atV]+T.G[atV].DX*(Count div 2))*Z;
+                    Half:=Count shr 1;
+                    Z:=W[Half];
+                    U:=(Value[atU]+T.G[atU].DX*Half)*Z;
+                    V:=(Value[atV]+T.G[atV].DX*Half)*Z;
                     W0:=T.Texture.FWidth;
                     H0:=T.Texture.FHeight;
                     UX:=(T.G[atU].DX-U*T.G[atZ].DX)*Z*W0;

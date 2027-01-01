@@ -242,6 +242,8 @@ implementation
         half : qword;
         step,first,lane : longint;
         r : tregister;
+        l : tasmlabel;
+        href : treference;
       begin
         value:=plan.values[v];
         size:=value.size;
@@ -257,6 +259,13 @@ implementation
         if size<>8 then
           setsubreg(r,R_SUBD);
         op2(A_DUP,reg(step,size,true),r);
+        { the numbers of the lanes }
+        current_asmdata.getdatalabel(l);
+        new_section(current_asmdata.asmlists[al_typedconsts],sec_rodata_norel,l.name,const_align(16));
+        current_asmdata.asmlists[al_typedconsts].concat(tai_label.create(l));
+        reference_reset_symbol(href,l,0,16,[]);
+        r:=cg.getaddressregister(list);
+        cg.a_loadaddr_ref_reg(list,href,r);
         for i:=0 to cnt-1 do
           begin
             for j:=0 to 1 do
@@ -268,11 +277,10 @@ implementation
                   else
                     half:=(half shl (size*8)) or
                       (qword(int64(first+(i*2+j)*perhalf+lane)) and ((qword(1) shl (size*8))-1));
-                r:=cg.getintregister(list,OS_64);
-                cg.a_load_const_reg(list,OS_64,int64(half),r);
-                list.concat(taicpu.op_indexedreg_reg(A_INS,
-                  newreg(R_MMREGISTER,physical(regs[v][i]),R_SUBMMD1),j,r));
+                current_asmdata.asmlists[al_typedconsts].concat(tai_const.create_64bit(int64(half)));
               end;
+            reference_reset_base(href,r,i*16,ctempposinvalid,16,[]);
+            list.concat(taicpu.op_reg_ref(A_LDR,whole(regs[v][i]),href));
             op3(A_ADD,reg(regs[v][i],size,true),reg(regs[v][i],size,true),reg(step,size,true));
           end;
         r:=cg.getintregister(list,OS_64);
