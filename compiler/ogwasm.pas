@@ -6406,6 +6406,9 @@ implementation
 
         objsym:=exesym.ObjSymbol;
         Sec:=objsym.objsection;
+        { removed, because nothing calls it }
+        if not assigned(Sec) or not assigned(Sec.Data) then
+          exit;
         Sec.Size:=0;
         Sec.Data.reset;
 

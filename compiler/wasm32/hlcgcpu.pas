@@ -812,6 +812,13 @@ implementation
             a_load_subsetref_reg(list,size,size,loc.sref,tmpreg);
             a_cmp_const_reg_stack(list,size,cmp_op,a,tmpreg);
           end;
+        { two constants, e.g. after a variable was replaced by its value }
+        LOC_CONSTANT:
+          begin
+            tmpreg:=getintregister(list,size);
+            a_load_const_reg(list,size,loc.value,tmpreg);
+            a_cmp_const_reg_stack(list,size,cmp_op,a,tmpreg);
+          end;
         else
           internalerror(2010120430);
       end;
