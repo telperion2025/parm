@@ -29,6 +29,13 @@
   what it got from a method whose name begins with new, alloc or copy, and calls
   release for it. All others belong to the autorelease pool.
 
+  Metal calculates with infinities and the like, which the run-time library
+  reports as errors. Every thread that calls Metal must mask these exceptions
+  first, as the unit metalrender does (SetExceptionMask is in the unit math):
+
+    SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,
+      exUnderflow,exPrecision]);
+
   A program that uses newer functions than the Mac has must check first, for
   example with respondsToSelector or supportsFamily.
 }
@@ -3728,10 +3735,49 @@ type
   end;
 
   MTLTextureDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    class function texture2DDescriptorWithPixelFormat_width_height_mipmapped(pixelFormat_: MTLPixelFormat; width_: NSUInteger; height_: NSUInteger; mipmapped: ObjCBOOL): MTLTextureDescriptor; message 'texture2DDescriptorWithPixelFormat:width:height:mipmapped:';
+    class function textureCubeDescriptorWithPixelFormat_size_mipmapped(pixelFormat_: MTLPixelFormat; size: NSUInteger; mipmapped: ObjCBOOL): MTLTextureDescriptor; message 'textureCubeDescriptorWithPixelFormat:size:mipmapped:';
+    class function textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(pixelFormat_: MTLPixelFormat; width_: NSUInteger; resourceOptions_: MTLResourceOptions; usage_: MTLTextureUsage): MTLTextureDescriptor; message 'textureBufferDescriptorWithPixelFormat:width:resourceOptions:usage:';
+    function textureType: MTLTextureType; message 'textureType';
+    procedure setTextureType(newValue: MTLTextureType); message 'setTextureType:';
+    function pixelFormat: MTLPixelFormat; message 'pixelFormat';
+    procedure setPixelFormat(newValue: MTLPixelFormat); message 'setPixelFormat:';
+    function width: NSUInteger; message 'width';
+    procedure setWidth(newValue: NSUInteger); message 'setWidth:';
+    function height: NSUInteger; message 'height';
+    procedure setHeight(newValue: NSUInteger); message 'setHeight:';
+    function depth: NSUInteger; message 'depth';
+    procedure setDepth(newValue: NSUInteger); message 'setDepth:';
+    function mipmapLevelCount: NSUInteger; message 'mipmapLevelCount';
+    procedure setMipmapLevelCount(newValue: NSUInteger); message 'setMipmapLevelCount:';
+    function sampleCount: NSUInteger; message 'sampleCount';
+    procedure setSampleCount(newValue: NSUInteger); message 'setSampleCount:';
+    function arrayLength: NSUInteger; message 'arrayLength';
+    procedure setArrayLength(newValue: NSUInteger); message 'setArrayLength:';
+    function resourceOptions: MTLResourceOptions; message 'resourceOptions';
+    procedure setResourceOptions(newValue: MTLResourceOptions); message 'setResourceOptions:';
+    function cpuCacheMode: MTLCPUCacheMode; message 'cpuCacheMode';
+    procedure setCpuCacheMode(newValue: MTLCPUCacheMode); message 'setCpuCacheMode:';
+    function storageMode: MTLStorageMode; message 'storageMode';
+    procedure setStorageMode(newValue: MTLStorageMode); message 'setStorageMode:';
+    function hazardTrackingMode: MTLHazardTrackingMode; message 'hazardTrackingMode';
+    procedure setHazardTrackingMode(newValue: MTLHazardTrackingMode); message 'setHazardTrackingMode:';
+    function usage: MTLTextureUsage; message 'usage';
+    procedure setUsage(newValue: MTLTextureUsage); message 'setUsage:';
+    function allowGPUOptimizedContents: ObjCBOOL; message 'allowGPUOptimizedContents';
+    procedure setAllowGPUOptimizedContents(newValue: ObjCBOOL); message 'setAllowGPUOptimizedContents:';
+    function compressionType: MTLTextureCompressionType; message 'compressionType';
+    procedure setCompressionType(newValue: MTLTextureCompressionType); message 'setCompressionType:';
+    function swizzle: MTLTextureSwizzleChannels; message 'swizzle';
+    procedure setSwizzle(newValue: MTLTextureSwizzleChannels); message 'setSwizzle:';
+    function placementSparsePageSize: MTLSparsePageSize; message 'placementSparsePageSize';
+    procedure setPlacementSparsePageSize(newValue: MTLSparsePageSize); message 'setPlacementSparsePageSize:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
   MTLSharedTextureHandle = objcclass external (NSObject, NSSecureCodingProtocol)
+    function device: MTLDeviceProtocol; message 'device';
+    function label_: NSString; message 'label';
     procedure encodeWithCoder(aCoder: NSCoder); message 'encodeWithCoder:';
     function initWithCoder(aDecoder: NSCoder): id; message 'initWithCoder:';
     class function supportsSecureCoding: ObjCBOOL; message 'supportsSecureCoding';
@@ -3837,6 +3883,10 @@ type
   end;
 
   MTLFunctionConstantValues = objcclass external (NSObject, NSCopyingProtocol)
+    procedure setConstantValue_type_atIndex(value: pointer; type_: MTLDataType; index: NSUInteger); message 'setConstantValue:type:atIndex:';
+    procedure setConstantValues_type_withRange(values: pointer; type_: MTLDataType; range: NSRange); message 'setConstantValues:type:withRange:';
+    procedure setConstantValue_type_withName(value: pointer; type_: MTLDataType; name: NSString); message 'setConstantValue:type:withName:';
+    procedure reset; message 'reset';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -3860,6 +3910,38 @@ type
   end;
 
   MTLCompileOptions = objcclass external (NSObject, NSCopyingProtocol)
+    function preprocessorMacros: NSDictionary; message 'preprocessorMacros';
+    procedure setPreprocessorMacros(newValue: NSDictionary); message 'setPreprocessorMacros:';
+    function fastMathEnabled: ObjCBOOL; message 'fastMathEnabled';
+    procedure setFastMathEnabled(newValue: ObjCBOOL); message 'setFastMathEnabled:';
+    function mathMode: MTLMathMode; message 'mathMode';
+    procedure setMathMode(newValue: MTLMathMode); message 'setMathMode:';
+    function mathFloatingPointFunctions: MTLMathFloatingPointFunctions; message 'mathFloatingPointFunctions';
+    procedure setMathFloatingPointFunctions(newValue: MTLMathFloatingPointFunctions); message 'setMathFloatingPointFunctions:';
+    function languageVersion: MTLLanguageVersion; message 'languageVersion';
+    procedure setLanguageVersion(newValue: MTLLanguageVersion); message 'setLanguageVersion:';
+    function libraryType: MTLLibraryType; message 'libraryType';
+    procedure setLibraryType(newValue: MTLLibraryType); message 'setLibraryType:';
+    function installName: NSString; message 'installName';
+    procedure setInstallName(newValue: NSString); message 'setInstallName:';
+    function libraries: NSArray; message 'libraries';
+    procedure setLibraries(newValue: NSArray); message 'setLibraries:';
+    function preserveInvariance: ObjCBOOL; message 'preserveInvariance';
+    procedure setPreserveInvariance(newValue: ObjCBOOL); message 'setPreserveInvariance:';
+    function optimizationLevel: MTLLibraryOptimizationLevel; message 'optimizationLevel';
+    procedure setOptimizationLevel(newValue: MTLLibraryOptimizationLevel); message 'setOptimizationLevel:';
+    function compileSymbolVisibility: MTLCompileSymbolVisibility; message 'compileSymbolVisibility';
+    procedure setCompileSymbolVisibility(newValue: MTLCompileSymbolVisibility); message 'setCompileSymbolVisibility:';
+    function allowReferencingUndefinedSymbols: ObjCBOOL; message 'allowReferencingUndefinedSymbols';
+    procedure setAllowReferencingUndefinedSymbols(newValue: ObjCBOOL); message 'setAllowReferencingUndefinedSymbols:';
+    function maxTotalThreadsPerThreadgroup: NSUInteger; message 'maxTotalThreadsPerThreadgroup';
+    procedure setMaxTotalThreadsPerThreadgroup(newValue: NSUInteger); message 'setMaxTotalThreadsPerThreadgroup:';
+    function requiredThreadsPerThreadgroup: MTLSize; message 'requiredThreadsPerThreadgroup';
+    procedure setRequiredThreadsPerThreadgroup(newValue: MTLSize); message 'setRequiredThreadsPerThreadgroup:';
+    function enableLogging: ObjCBOOL; message 'enableLogging';
+    procedure setEnableLogging(newValue: ObjCBOOL); message 'setEnableLogging:';
+    function floatingPointConversionRoundingMode: MTLFloatingPointConversionRoundingMode; message 'floatingPointConversionRoundingMode';
+    procedure setFloatingPointConversionRoundingMode(newValue: MTLFloatingPointConversionRoundingMode); message 'setFloatingPointConversionRoundingMode:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -3875,6 +3957,8 @@ type
   end;
 
   MTLComputePipelineReflection = objcclass external (NSObject)
+    function bindings: NSArray; message 'bindings';
+    function arguments: NSArray; message 'arguments';
   end;
 
   MTLVertexAttribute = objcclass external (NSObject)
@@ -4041,6 +4125,10 @@ type
   end;
 
   MTL4CompilerDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    function label_: NSString; message 'label';
+    procedure setLabel(newValue: NSString); message 'setLabel:';
+    function pipelineDataSetSerializer: MTL4PipelineDataSetSerializerProtocol; message 'pipelineDataSetSerializer';
+    procedure setPipelineDataSetSerializer(newValue: MTL4PipelineDataSetSerializerProtocol); message 'setPipelineDataSetSerializer:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4051,6 +4139,10 @@ type
   end;
 
   MTL4CounterHeapDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    function type_: MTL4CounterHeapType; message 'type';
+    procedure setType(newValue: MTL4CounterHeapType); message 'setType:';
+    function count: NSUInteger; message 'count';
+    procedure setCount(newValue: NSUInteger); message 'setCount:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4083,6 +4175,33 @@ type
   end;
 
   MTLTileRenderPipelineDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    procedure reset; message 'reset';
+    function label_: NSString; message 'label';
+    procedure setLabel(newValue: NSString); message 'setLabel:';
+    function tileFunction: MTLFunctionProtocol; message 'tileFunction';
+    procedure setTileFunction(newValue: MTLFunctionProtocol); message 'setTileFunction:';
+    function rasterSampleCount: NSUInteger; message 'rasterSampleCount';
+    procedure setRasterSampleCount(newValue: NSUInteger); message 'setRasterSampleCount:';
+    function colorAttachments: MTLTileRenderPipelineColorAttachmentDescriptorArray; message 'colorAttachments';
+    function threadgroupSizeMatchesTileSize: ObjCBOOL; message 'threadgroupSizeMatchesTileSize';
+    procedure setThreadgroupSizeMatchesTileSize(newValue: ObjCBOOL); message 'setThreadgroupSizeMatchesTileSize:';
+    function tileBuffers: MTLPipelineBufferDescriptorArray; message 'tileBuffers';
+    function maxTotalThreadsPerThreadgroup: NSUInteger; message 'maxTotalThreadsPerThreadgroup';
+    procedure setMaxTotalThreadsPerThreadgroup(newValue: NSUInteger); message 'setMaxTotalThreadsPerThreadgroup:';
+    function binaryArchives: NSArray; message 'binaryArchives';
+    procedure setBinaryArchives(newValue: NSArray); message 'setBinaryArchives:';
+    function preloadedLibraries: NSArray; message 'preloadedLibraries';
+    procedure setPreloadedLibraries(newValue: NSArray); message 'setPreloadedLibraries:';
+    function linkedFunctions: MTLLinkedFunctions; message 'linkedFunctions';
+    procedure setLinkedFunctions(newValue: MTLLinkedFunctions); message 'setLinkedFunctions:';
+    function supportAddingBinaryFunctions: ObjCBOOL; message 'supportAddingBinaryFunctions';
+    procedure setSupportAddingBinaryFunctions(newValue: ObjCBOOL); message 'setSupportAddingBinaryFunctions:';
+    function maxCallStackDepth: NSUInteger; message 'maxCallStackDepth';
+    procedure setMaxCallStackDepth(newValue: NSUInteger); message 'setMaxCallStackDepth:';
+    function shaderValidation: MTLShaderValidation; message 'shaderValidation';
+    procedure setShaderValidation(newValue: MTLShaderValidation); message 'setShaderValidation:';
+    function requiredThreadsPerThreadgroup: MTLSize; message 'requiredThreadsPerThreadgroup';
+    procedure setRequiredThreadsPerThreadgroup(newValue: MTLSize); message 'setRequiredThreadsPerThreadgroup:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4220,10 +4339,109 @@ type
   end;
 
   MTLRenderPipelineDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    procedure reset; message 'reset';
+    function label_: NSString; message 'label';
+    procedure setLabel(newValue: NSString); message 'setLabel:';
+    function vertexFunction: MTLFunctionProtocol; message 'vertexFunction';
+    procedure setVertexFunction(newValue: MTLFunctionProtocol); message 'setVertexFunction:';
+    function fragmentFunction: MTLFunctionProtocol; message 'fragmentFunction';
+    procedure setFragmentFunction(newValue: MTLFunctionProtocol); message 'setFragmentFunction:';
+    function vertexDescriptor: MTLVertexDescriptor; message 'vertexDescriptor';
+    procedure setVertexDescriptor(newValue: MTLVertexDescriptor); message 'setVertexDescriptor:';
+    function sampleCount: NSUInteger; message 'sampleCount';
+    procedure setSampleCount(newValue: NSUInteger); message 'setSampleCount:';
+    function rasterSampleCount: NSUInteger; message 'rasterSampleCount';
+    procedure setRasterSampleCount(newValue: NSUInteger); message 'setRasterSampleCount:';
+    function isAlphaToCoverageEnabled: ObjCBOOL; message 'isAlphaToCoverageEnabled';
+    procedure setAlphaToCoverageEnabled(newValue: ObjCBOOL); message 'setAlphaToCoverageEnabled:';
+    function isAlphaToOneEnabled: ObjCBOOL; message 'isAlphaToOneEnabled';
+    procedure setAlphaToOneEnabled(newValue: ObjCBOOL); message 'setAlphaToOneEnabled:';
+    function isRasterizationEnabled: ObjCBOOL; message 'isRasterizationEnabled';
+    procedure setRasterizationEnabled(newValue: ObjCBOOL); message 'setRasterizationEnabled:';
+    function maxVertexAmplificationCount: NSUInteger; message 'maxVertexAmplificationCount';
+    procedure setMaxVertexAmplificationCount(newValue: NSUInteger); message 'setMaxVertexAmplificationCount:';
+    function colorAttachments: MTLRenderPipelineColorAttachmentDescriptorArray; message 'colorAttachments';
+    function depthAttachmentPixelFormat: MTLPixelFormat; message 'depthAttachmentPixelFormat';
+    procedure setDepthAttachmentPixelFormat(newValue: MTLPixelFormat); message 'setDepthAttachmentPixelFormat:';
+    function stencilAttachmentPixelFormat: MTLPixelFormat; message 'stencilAttachmentPixelFormat';
+    procedure setStencilAttachmentPixelFormat(newValue: MTLPixelFormat); message 'setStencilAttachmentPixelFormat:';
+    function inputPrimitiveTopology: MTLPrimitiveTopologyClass; message 'inputPrimitiveTopology';
+    procedure setInputPrimitiveTopology(newValue: MTLPrimitiveTopologyClass); message 'setInputPrimitiveTopology:';
+    function tessellationPartitionMode: MTLTessellationPartitionMode; message 'tessellationPartitionMode';
+    procedure setTessellationPartitionMode(newValue: MTLTessellationPartitionMode); message 'setTessellationPartitionMode:';
+    function maxTessellationFactor: NSUInteger; message 'maxTessellationFactor';
+    procedure setMaxTessellationFactor(newValue: NSUInteger); message 'setMaxTessellationFactor:';
+    function isTessellationFactorScaleEnabled: ObjCBOOL; message 'isTessellationFactorScaleEnabled';
+    procedure setTessellationFactorScaleEnabled(newValue: ObjCBOOL); message 'setTessellationFactorScaleEnabled:';
+    function tessellationFactorFormat: MTLTessellationFactorFormat; message 'tessellationFactorFormat';
+    procedure setTessellationFactorFormat(newValue: MTLTessellationFactorFormat); message 'setTessellationFactorFormat:';
+    function tessellationControlPointIndexType: MTLTessellationControlPointIndexType; message 'tessellationControlPointIndexType';
+    procedure setTessellationControlPointIndexType(newValue: MTLTessellationControlPointIndexType); message 'setTessellationControlPointIndexType:';
+    function tessellationFactorStepFunction: MTLTessellationFactorStepFunction; message 'tessellationFactorStepFunction';
+    procedure setTessellationFactorStepFunction(newValue: MTLTessellationFactorStepFunction); message 'setTessellationFactorStepFunction:';
+    function tessellationOutputWindingOrder: MTLWinding; message 'tessellationOutputWindingOrder';
+    procedure setTessellationOutputWindingOrder(newValue: MTLWinding); message 'setTessellationOutputWindingOrder:';
+    function vertexBuffers: MTLPipelineBufferDescriptorArray; message 'vertexBuffers';
+    function fragmentBuffers: MTLPipelineBufferDescriptorArray; message 'fragmentBuffers';
+    function supportIndirectCommandBuffers: ObjCBOOL; message 'supportIndirectCommandBuffers';
+    procedure setSupportIndirectCommandBuffers(newValue: ObjCBOOL); message 'setSupportIndirectCommandBuffers:';
+    function binaryArchives: NSArray; message 'binaryArchives';
+    procedure setBinaryArchives(newValue: NSArray); message 'setBinaryArchives:';
+    function vertexPreloadedLibraries: NSArray; message 'vertexPreloadedLibraries';
+    procedure setVertexPreloadedLibraries(newValue: NSArray); message 'setVertexPreloadedLibraries:';
+    function fragmentPreloadedLibraries: NSArray; message 'fragmentPreloadedLibraries';
+    procedure setFragmentPreloadedLibraries(newValue: NSArray); message 'setFragmentPreloadedLibraries:';
+    function vertexLinkedFunctions: MTLLinkedFunctions; message 'vertexLinkedFunctions';
+    procedure setVertexLinkedFunctions(newValue: MTLLinkedFunctions); message 'setVertexLinkedFunctions:';
+    function fragmentLinkedFunctions: MTLLinkedFunctions; message 'fragmentLinkedFunctions';
+    procedure setFragmentLinkedFunctions(newValue: MTLLinkedFunctions); message 'setFragmentLinkedFunctions:';
+    function supportAddingVertexBinaryFunctions: ObjCBOOL; message 'supportAddingVertexBinaryFunctions';
+    procedure setSupportAddingVertexBinaryFunctions(newValue: ObjCBOOL); message 'setSupportAddingVertexBinaryFunctions:';
+    function supportAddingFragmentBinaryFunctions: ObjCBOOL; message 'supportAddingFragmentBinaryFunctions';
+    procedure setSupportAddingFragmentBinaryFunctions(newValue: ObjCBOOL); message 'setSupportAddingFragmentBinaryFunctions:';
+    function maxVertexCallStackDepth: NSUInteger; message 'maxVertexCallStackDepth';
+    procedure setMaxVertexCallStackDepth(newValue: NSUInteger); message 'setMaxVertexCallStackDepth:';
+    function maxFragmentCallStackDepth: NSUInteger; message 'maxFragmentCallStackDepth';
+    procedure setMaxFragmentCallStackDepth(newValue: NSUInteger); message 'setMaxFragmentCallStackDepth:';
+    function shaderValidation: MTLShaderValidation; message 'shaderValidation';
+    procedure setShaderValidation(newValue: MTLShaderValidation); message 'setShaderValidation:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
   MTLRenderPassDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    class function renderPassDescriptor: MTLRenderPassDescriptor; message 'renderPassDescriptor';
+    procedure setSamplePositions_count(positions: MTLSamplePositionPtr; count: NSUInteger); message 'setSamplePositions:count:';
+    function getSamplePositions_count(positions: MTLSamplePositionPtr; count: NSUInteger): NSUInteger; message 'getSamplePositions:count:';
+    function colorAttachments: MTLRenderPassColorAttachmentDescriptorArray; message 'colorAttachments';
+    function depthAttachment: MTLRenderPassDepthAttachmentDescriptor; message 'depthAttachment';
+    procedure setDepthAttachment(newValue: MTLRenderPassDepthAttachmentDescriptor); message 'setDepthAttachment:';
+    function stencilAttachment: MTLRenderPassStencilAttachmentDescriptor; message 'stencilAttachment';
+    procedure setStencilAttachment(newValue: MTLRenderPassStencilAttachmentDescriptor); message 'setStencilAttachment:';
+    function visibilityResultBuffer: MTLBufferProtocol; message 'visibilityResultBuffer';
+    procedure setVisibilityResultBuffer(newValue: MTLBufferProtocol); message 'setVisibilityResultBuffer:';
+    function renderTargetArrayLength: NSUInteger; message 'renderTargetArrayLength';
+    procedure setRenderTargetArrayLength(newValue: NSUInteger); message 'setRenderTargetArrayLength:';
+    function imageblockSampleLength: NSUInteger; message 'imageblockSampleLength';
+    procedure setImageblockSampleLength(newValue: NSUInteger); message 'setImageblockSampleLength:';
+    function threadgroupMemoryLength: NSUInteger; message 'threadgroupMemoryLength';
+    procedure setThreadgroupMemoryLength(newValue: NSUInteger); message 'setThreadgroupMemoryLength:';
+    function tileWidth: NSUInteger; message 'tileWidth';
+    procedure setTileWidth(newValue: NSUInteger); message 'setTileWidth:';
+    function tileHeight: NSUInteger; message 'tileHeight';
+    procedure setTileHeight(newValue: NSUInteger); message 'setTileHeight:';
+    function defaultRasterSampleCount: NSUInteger; message 'defaultRasterSampleCount';
+    procedure setDefaultRasterSampleCount(newValue: NSUInteger); message 'setDefaultRasterSampleCount:';
+    function renderTargetWidth: NSUInteger; message 'renderTargetWidth';
+    procedure setRenderTargetWidth(newValue: NSUInteger); message 'setRenderTargetWidth:';
+    function renderTargetHeight: NSUInteger; message 'renderTargetHeight';
+    procedure setRenderTargetHeight(newValue: NSUInteger); message 'setRenderTargetHeight:';
+    function rasterizationRateMap: MTLRasterizationRateMapProtocol; message 'rasterizationRateMap';
+    procedure setRasterizationRateMap(newValue: MTLRasterizationRateMapProtocol); message 'setRasterizationRateMap:';
+    function sampleBufferAttachments: MTLRenderPassSampleBufferAttachmentDescriptorArray; message 'sampleBufferAttachments';
+    function visibilityResultType: MTLVisibilityResultType; message 'visibilityResultType';
+    procedure setVisibilityResultType(newValue: MTLVisibilityResultType); message 'setVisibilityResultType:';
+    function supportColorAttachmentMapping: ObjCBOOL; message 'supportColorAttachmentMapping';
+    procedure setSupportColorAttachmentMapping(newValue: ObjCBOOL); message 'setSupportColorAttachmentMapping:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4236,10 +4454,48 @@ type
   end;
 
   MTLBlitPassDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    class function blitPassDescriptor: MTLBlitPassDescriptor; message 'blitPassDescriptor';
+    function sampleBufferAttachments: MTLBlitPassSampleBufferAttachmentDescriptorArray; message 'sampleBufferAttachments';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
   MTLComputePipelineDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    procedure reset; message 'reset';
+    function label_: NSString; message 'label';
+    procedure setLabel(newValue: NSString); message 'setLabel:';
+    function computeFunction: MTLFunctionProtocol; message 'computeFunction';
+    procedure setComputeFunction(newValue: MTLFunctionProtocol); message 'setComputeFunction:';
+    function threadGroupSizeIsMultipleOfThreadExecutionWidth: ObjCBOOL; message 'threadGroupSizeIsMultipleOfThreadExecutionWidth';
+    procedure setThreadGroupSizeIsMultipleOfThreadExecutionWidth(newValue: ObjCBOOL); message 'setThreadGroupSizeIsMultipleOfThreadExecutionWidth:';
+    function maxTotalThreadsPerThreadgroup: NSUInteger; message 'maxTotalThreadsPerThreadgroup';
+    procedure setMaxTotalThreadsPerThreadgroup(newValue: NSUInteger); message 'setMaxTotalThreadsPerThreadgroup:';
+    function stageInputDescriptor: MTLStageInputOutputDescriptor; message 'stageInputDescriptor';
+    procedure setStageInputDescriptor(newValue: MTLStageInputOutputDescriptor); message 'setStageInputDescriptor:';
+    function buffers: MTLPipelineBufferDescriptorArray; message 'buffers';
+    function supportIndirectCommandBuffers: ObjCBOOL; message 'supportIndirectCommandBuffers';
+    procedure setSupportIndirectCommandBuffers(newValue: ObjCBOOL); message 'setSupportIndirectCommandBuffers:';
+    function insertLibraries: NSArray; message 'insertLibraries';
+    procedure setInsertLibraries(newValue: NSArray); message 'setInsertLibraries:';
+    function preloadedLibraries: NSArray; message 'preloadedLibraries';
+    procedure setPreloadedLibraries(newValue: NSArray); message 'setPreloadedLibraries:';
+    function binaryArchives: NSArray; message 'binaryArchives';
+    procedure setBinaryArchives(newValue: NSArray); message 'setBinaryArchives:';
+    function linkedFunctions: MTLLinkedFunctions; message 'linkedFunctions';
+    procedure setLinkedFunctions(newValue: MTLLinkedFunctions); message 'setLinkedFunctions:';
+    function supportAddingBinaryFunctions: ObjCBOOL; message 'supportAddingBinaryFunctions';
+    procedure setSupportAddingBinaryFunctions(newValue: ObjCBOOL); message 'setSupportAddingBinaryFunctions:';
+    function maxCallStackDepth: NSUInteger; message 'maxCallStackDepth';
+    procedure setMaxCallStackDepth(newValue: NSUInteger); message 'setMaxCallStackDepth:';
+    function shaderValidation: MTLShaderValidation; message 'shaderValidation';
+    procedure setShaderValidation(newValue: MTLShaderValidation); message 'setShaderValidation:';
+    function requiredThreadsPerThreadgroup: MTLSize; message 'requiredThreadsPerThreadgroup';
+    procedure setRequiredThreadsPerThreadgroup(newValue: MTLSize); message 'setRequiredThreadsPerThreadgroup:';
+    function forwardProgressUsage: MTLForwardProgressUsage; message 'forwardProgressUsage';
+    procedure setForwardProgressUsage(newValue: MTLForwardProgressUsage); message 'setForwardProgressUsage:';
+    function contentionRelief: MTLContentionRelief; message 'contentionRelief';
+    procedure setContentionRelief(newValue: MTLContentionRelief); message 'setContentionRelief:';
+    function optimizeForPersistentKernel: ObjCBOOL; message 'optimizeForPersistentKernel';
+    procedure setOptimizeForPersistentKernel(newValue: ObjCBOOL); message 'setOptimizeForPersistentKernel:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4470,6 +4726,8 @@ type
   end;
 
   MTLResourceStatePassDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    class function resourceStatePassDescriptor: MTLResourceStatePassDescriptor; message 'resourceStatePassDescriptor';
+    function sampleBufferAttachments: MTLResourceStatePassSampleBufferAttachmentDescriptorArray; message 'sampleBufferAttachments';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4635,6 +4893,10 @@ type
   end;
 
   MTLVertexDescriptor = objcclass external (NSObject, NSCopyingProtocol)
+    class function vertexDescriptor: MTLVertexDescriptor; message 'vertexDescriptor';
+    procedure reset; message 'reset';
+    function layouts: MTLVertexBufferLayoutDescriptorArray; message 'layouts';
+    function attributes: MTLVertexAttributeDescriptorArray; message 'attributes';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -4705,6 +4967,9 @@ type
   end;
 
   MTLLogicalToPhysicalColorAttachmentMap = objcclass external (NSObject, NSCopyingProtocol)
+    procedure setPhysicalIndex_forLogicalIndex(physicalIndex: NSUInteger; logicalIndex: NSUInteger); message 'setPhysicalIndex:forLogicalIndex:';
+    function getPhysicalIndexForLogicalIndex(logicalIndex: NSUInteger): NSUInteger; message 'getPhysicalIndexForLogicalIndex:';
+    procedure reset; message 'reset';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 
@@ -5125,6 +5390,15 @@ type
   end;
 
   MTLFunctionStitchingGraph = objcclass external (NSObject, NSCopyingProtocol)
+    function initWithFunctionName_nodes_outputNode_attributes(functionName_: NSString; nodes_: NSArray; outputNode_: MTLFunctionStitchingFunctionNode; attributes_: NSArray): id; message 'initWithFunctionName:nodes:outputNode:attributes:';
+    function functionName: NSString; message 'functionName';
+    procedure setFunctionName(newValue: NSString); message 'setFunctionName:';
+    function nodes: NSArray; message 'nodes';
+    procedure setNodes(newValue: NSArray); message 'setNodes:';
+    function outputNode: MTLFunctionStitchingFunctionNode; message 'outputNode';
+    procedure setOutputNode(newValue: MTLFunctionStitchingFunctionNode); message 'setOutputNode:';
+    function attributes: NSArray; message 'attributes';
+    procedure setAttributes(newValue: NSArray); message 'setAttributes:';
     function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';
   end;
 

@@ -711,7 +711,7 @@ end;
 procedure TMetalRenderer.FitToWindow;
 var
   Size : NSSize;
-  Scale : CGFloat;
+  Scale : Double;
 begin
   Size:=FWindow.contentView.bounds.size;
   Scale:=FWindow.backingScaleFactor;
@@ -1134,7 +1134,7 @@ begin
         Check(Assigned(FPixelBuffer),'no memory for the pixels');
         Commands:=FQueue.commandBuffer;
         Encoder:=Commands.blitCommandEncoder;
-        Encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+        Encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerImage(
           FPicture,0,0,MTLOriginMake(0,0,0),MTLSizeMake(FWidth,FHeight,1),FPixelBuffer,0,
           NSUInteger(FWidth)*4,NSUInteger(FWidth)*FHeight*4);
         Encoder.endEncoding;

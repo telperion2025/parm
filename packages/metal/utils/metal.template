@@ -29,6 +29,13 @@
   what it got from a method whose name begins with new, alloc or copy, and calls
   release for it. All others belong to the autorelease pool.
 
+  Metal calculates with infinities and the like, which the run-time library
+  reports as errors. Every thread that calls Metal must mask these exceptions
+  first, as the unit metalrender does (SetExceptionMask is in the unit math):
+
+    SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,
+      exUnderflow,exPrecision]);
+
   A program that uses newer functions than the Mac has must check first, for
   example with respondsToSelector or supportsFamily.
 }

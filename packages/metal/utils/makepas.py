@@ -138,7 +138,8 @@ class Generator:
     @staticmethod
     def merge(where, d):
         """A forward declaration doesn't replace the real one."""
-        if d["name"] not in where or "inner" in d or "super" in d:
+        if d["name"] not in where or "inner" in d or \
+                ("super" in d and "inner" not in where[d["name"]]):
             where[d["name"]] = d
 
     def evaluate(self, n):
