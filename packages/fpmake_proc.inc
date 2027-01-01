@@ -868,6 +868,12 @@ begin
 {$include sdl/fpmake.pp}
 end;
 
+procedure add_softrender(const ADirectory: string);
+begin
+  with Installer do
+{$include softrender/fpmake.pp}
+end;
+
 procedure add_sqlite(const ADirectory: string);
 begin
   with Installer do
