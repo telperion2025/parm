@@ -128,8 +128,9 @@ interface
       'i64.atomic.rmw8.cmpxchg_u', 'i64.atomic.rmw16.cmpxchg_u', 'i64.atomic.rmw32.cmpxchg_u',
       'i64.atomic.rmw.cmpxchg',
       // atomic memory accesses - wait and notify operators
-      'memory.atomic.wait32', 'memory.atomic.wait64', 'memory.atomic.notify', 'atomic.fence'
-    );
+      'memory.atomic.wait32', 'memory.atomic.wait64', 'memory.atomic.notify', 'atomic.fence',
+        // 128-bit SIMD
+        {$i simdstr.inc}    );
 
     gas_wasm_basic_type_str : array [TWasmBasicType] of string = ('unknown','i32','i64','f32','f64','funcref','externref','v128');
 

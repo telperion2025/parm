@@ -150,6 +150,8 @@ uses
 
       procedure g_procdef(list:TAsmList;pd: tprocdef;is_forward: Boolean);
       procedure g_maybe_checkforexceptions(list:TasmList); override;
+      procedure g_copyvaluepara_openarray(list : TAsmList;const ref:treference;const lenloc:tlocation;arrdef: tarraydef;destreg:tregister);override;
+      procedure g_releasevaluepara_openarray(list : TAsmList;arrdef: tarraydef;const l:tlocation);override;
       procedure g_load_check_simple(list: TAsmList; const ref: treference; size: aint);
 
       procedure a_load_stack_reg(list : TAsmList;size: tdef;reg: tregister);
@@ -236,6 +238,7 @@ uses
         the "dup". }
       function prepare_stack_for_ref(list: TAsmList; var ref: treference; dup: boolean): longint;
 
+      procedure gen_load_para_value(list: TAsmList); override;
       procedure gen_load_cgpara_loc(list: TAsmList; vardef: tdef; const para: TCGPara; var destloc: tlocation; reusepara: boolean);override;
      protected
       { return the load/store opcode to load/store from/to ref; if the result
@@ -256,9 +259,13 @@ implementation
     defutil,cpupi,
     aasmtai,
     symtable,symcpu,
-    procinfo,cpuinfo,cgobj,cgcpu,tgobj,tgcpu,paramgr;
+    procinfo,cpuinfo,cgobj,cgcpu,tgobj,tgcpu,paramgr,ncgutil;
 
   const
+    { nothing is stored below this address (see SetDataSegments in ogwasm and
+      --global-base of wasm-ld) }
+    wasm_lowest_data_address = 1024;
+
     TOpCG2IAsmOp : array[topcg] of TAsmOp=(
       A_None,      {OP_NONE}
       A_None,      {OP_MOVE, replaced operation with direct load }
@@ -466,12 +473,91 @@ implementation
 
 
   function thlcgwasm.a_call_reg(list: TAsmList; pd: tabstractprocdef; reg: tregister; const paras: array of pcgpara): tcgpara;
+    var
+      functype: TWasmFuncType;
+
+    function parentfp_index: longint;
+      var
+        i: longint;
+      begin
+        for i:=0 to pd.paras.count-1 do
+          if vo_is_parentfp in tparavarsym(pd.paras[i]).varoptions then
+            exit(i);
+        result:=-1;
+      end;
+
+    { A nested procedure variable can also contain a routine that isn't nested. Its frame pointer
+      is nil then. Such a routine does not have a parameter for it, and the type of an indirect
+      call has to be the one of the routine. }
+    function call_nested_procvar: boolean;
+      var
+        fpindex, i: longint;
+        regs: array of tregister;
+        params: TWasmResultType;
+
+      procedure call(withfp: boolean);
+        var
+          i: longint;
+          calltype: TWasmFuncType;
+        begin
+          calltype:=TWasmFuncType.Create([],functype.results);
+          for i:=0 to high(regs) do
+            if withfp or (i<>fpindex) then
+              begin
+                list.Concat(taicpu.op_reg(a_local_get,regs[i]));
+                calltype.add_param(params[i]);
+              end;
+          list.Concat(taicpu.op_reg(a_local_get,reg));
+          list.Concat(taicpu.op_functype(a_call_indirect,calltype));
+        end;
+
+      begin
+        result:=false;
+        if (pd.typ<>procvardef) or not is_nested_pd(pd) then
+          exit;
+        fpindex:=parentfp_index;
+        if fpindex<0 then
+          exit;
+        params:=functype.params;
+        regs:=nil;
+        setlength(regs,length(params));
+        for i:=0 to high(params) do
+          case params[i] of
+            wbt_i32:
+              regs[i]:=cg.getintregister(list,OS_32);
+            wbt_i64:
+              regs[i]:=cg.getintregister(list,OS_64);
+            wbt_f32:
+              regs[i]:=cg.getfpuregister(list,OS_F32);
+            wbt_f64:
+              regs[i]:=cg.getfpuregister(list,OS_F64);
+            else
+              exit;
+          end;
+        for i:=high(params) downto 0 do
+          list.Concat(taicpu.op_reg(a_local_set,regs[i]));
+        list.Concat(taicpu.op_reg(a_local_get,regs[fpindex]));
+        list.Concat(taicpu.op_functype(a_if,TWasmFuncType.Create([],functype.results)));
+        call(true);
+        list.Concat(taicpu.op_none(a_else));
+        call(false);
+        list.Concat(taicpu.op_none(a_end_if));
+        result:=true;
+      end;
+
     begin
-      a_load_reg_stack(list, ptrsinttype, reg);
       if pd.typ=procvardef then
-        current_asmdata.CurrAsmList.Concat(taicpu.op_functype(a_call_indirect,tcpuprocvardef(pd).create_functype))
+        functype:=tcpuprocvardef(pd).create_functype
       else
-        current_asmdata.CurrAsmList.Concat(taicpu.op_functype(a_call_indirect,tcpuprocdef(pd).create_functype));
+        functype:=tcpuprocdef(pd).create_functype;
+      if call_nested_procvar then
+        begin
+          functype.free;
+          result:=hlcg.get_call_result_cgpara(pd, nil);
+          exit;
+        end;
+      a_load_reg_stack(list, ptrsinttype, reg);
+      current_asmdata.CurrAsmList.Concat(taicpu.op_functype(a_call_indirect,functype));
       decstack(list,1);
       result:=hlcg.get_call_result_cgpara(pd, nil);
     end;
@@ -666,7 +752,11 @@ implementation
                   begin
                     { not = xor -1 for integer }
                     a_load_const_stack(list,s32inttype,high(cardinal),R_INTREGISTER);
-                    op:=OP_XOR;
+                    list.concat(taicpu.op_none(a_i32_xor));
+                    decstack(list,1);
+                    { op stays OP_NOT, so that the bits above a smaller type are cleared below }
+                    maybe_adjust_op_result(list,op,size);
+                    exit;
                   end
                 else if op=OP_NEG then
                   begin
@@ -807,6 +897,13 @@ implementation
             a_load_subsetref_reg(list,size,size,loc.sref,tmpreg);
             a_cmp_const_reg_stack(list,size,cmp_op,a,tmpreg);
           end;
+        { two constants, e.g. after a variable was replaced by its value }
+        LOC_CONSTANT:
+          begin
+            tmpreg:=getintregister(list,size);
+            a_load_const_reg(list,size,loc.value,tmpreg);
+            a_cmp_const_reg_stack(list,size,cmp_op,a,tmpreg);
+          end;
         else
           internalerror(2010120430);
       end;
@@ -900,7 +997,7 @@ implementation
       if tmpref.base<>NR_EVAL_STACK_BASE then
         begin
           g_load_check_simple(list,tmpref,1024);
-          a_load_ref_stack(list,size,ref,prepare_stack_for_ref(list,tmpref,false));
+          a_load_ref_stack(list,size,tmpref,prepare_stack_for_ref(list,tmpref,false));
         end;
       a_load_reg_stack(list,size,reg);
       a_cmp_stack_stack(list,size,cmp_op);
@@ -1203,6 +1300,60 @@ implementation
 
 
   function thlcgwasm.prepare_stack_for_ref(list: TAsmList; var ref: treference; dup: boolean): longint;
+
+    { The offset in a load or store instruction is added without wrap around.
+      That makes no difference if the address is valid and the offset is smaller
+      than the lowest valid address, because the sum of the other parts can't be
+      negative then. The frame pointer never is. }
+    function can_be_memarg_offset(const r: treference): boolean;
+      begin
+        result:=
+          (r.offset>=0) and
+          ((r.offset<wasm_lowest_data_address) or
+           ((r.base=NR_LOCAL_FRAME_POINTER_REG) and
+            (r.index=NR_NO) and
+            not assigned(r.symbol)));
+      end;
+
+    var
+      keepoffset: boolean;
+
+    procedure load_address;
+      begin
+        a_load_reg_stack(list,voidpointertype,ref.base);
+        if ref.index<>NR_NO then
+          begin
+            a_load_reg_stack(list,voidpointertype,ref.index);
+            if ref.scalefactor>1 then
+              begin
+                list.Concat(taicpu.op_const(a_i32_const,ref.scalefactor));
+                incstack(list,1);
+                list.Concat(taicpu.op_none(a_i32_mul));
+                decstack(list,1);
+              end;
+            list.Concat(taicpu.op_none(a_i32_add));
+            decstack(list,1);
+          end;
+        if assigned(ref.symbol) then
+          begin
+            list.Concat(taicpu.op_sym(a_i32_const,ref.symbol));
+            incstack(list,1);
+            list.Concat(taicpu.op_none(a_i32_add));
+            decstack(list,1);
+          end;
+        if not keepoffset and
+           (ref.offset<>0) then
+          begin
+            list.Concat(taicpu.op_const(a_i32_const,abs(ref.offset)));
+            incstack(list,1);
+            if ref.offset<0 then
+              list.Concat(taicpu.op_none(a_i32_sub))
+            else
+              list.Concat(taicpu.op_none(a_i32_add));
+            decstack(list,1);
+          end;
+      end;
+
     var
       tmpref: treference;
     begin
@@ -1259,67 +1410,14 @@ implementation
         end
       else if ref.index <> NR_NO then // array access
         begin
-          // it's just faster to sum two of those together
-          list.Concat(taicpu.op_reg(a_local_get, ref.base));
-          incstack(list,1);
-          list.Concat(taicpu.op_reg(a_local_get, ref.index));
-          incstack(list,1);
-          list.Concat(taicpu.op_none(a_i32_add));
-          decstack(list,1);
-          if assigned(ref.symbol) then
-            begin
-              list.Concat(taicpu.op_sym(a_i32_const,ref.symbol));
-              incstack(list,1);
-              list.Concat(taicpu.op_none(a_i32_add));
-              decstack(list,1);
-            end;
-          if ref.offset<0 then
-            begin
-              list.Concat(taicpu.op_const(a_i32_const,-ref.offset));
-              incstack(list,1);
-              list.Concat(taicpu.op_none(a_i32_sub));
-              decstack(list,1);
-            end
-          else if ref.offset>0 then
-            begin
-              list.Concat(taicpu.op_const(a_i32_const,ref.offset));
-              incstack(list,1);
-              list.Concat(taicpu.op_none(a_i32_add));
-              decstack(list,1);
-            end;
+          keepoffset:=can_be_memarg_offset(ref);
+          load_address;
           if dup then
-            begin
-              list.Concat(taicpu.op_reg(a_local_get, ref.base));
-              incstack(list,1);
-              list.Concat(taicpu.op_reg(a_local_get, ref.index));
-              incstack(list,1);
-              list.Concat(taicpu.op_none(a_i32_add));
-              decstack(list,1);
-              if assigned(ref.symbol) then
-                begin
-                  list.Concat(taicpu.op_sym(a_i32_const,ref.symbol));
-                  incstack(list,1);
-                  list.Concat(taicpu.op_none(a_i32_add));
-                  decstack(list,1);
-                end;
-              if ref.offset<0 then
-                begin
-                  list.Concat(taicpu.op_const(a_i32_const,-ref.offset));
-                  incstack(list,1);
-                  list.Concat(taicpu.op_none(a_i32_sub));
-                  decstack(list,1);
-                end
-              else if ref.offset>0 then
-                begin
-                  list.Concat(taicpu.op_const(a_i32_const,ref.offset));
-                  incstack(list,1);
-                  list.Concat(taicpu.op_none(a_i32_add));
-                  decstack(list,1);
-                end;
-            end;
+            load_address;
           ref.base:=NR_NO;
           ref.index:=NR_NO;
-          ref.offset:=0;
+          if not keepoffset then
+            ref.offset:=0;
           ref.symbol:=nil;
           result:=1;
         end
@@ -1328,54 +1426,12 @@ implementation
           if (ref.base<>NR_STACK_POINTER_REG) then
             begin
               { regular field -> load self on the stack }
-              a_load_reg_stack(list,voidpointertype,ref.base);
-              if assigned(ref.symbol) then
-                begin
-                  list.Concat(taicpu.op_sym(a_i32_const,ref.symbol));
-                  incstack(list,1);
-                  list.Concat(taicpu.op_none(a_i32_add));
-                  decstack(list,1);
-                end;
-              if ref.offset<0 then
-                begin
-                  list.Concat(taicpu.op_const(a_i32_const,-ref.offset));
-                  incstack(list,1);
-                  list.Concat(taicpu.op_none(a_i32_sub));
-                  decstack(list,1);
-                end
-              else if ref.offset>0 then
-                begin
-                  list.Concat(taicpu.op_const(a_i32_const,ref.offset));
-                  incstack(list,1);
-                  list.Concat(taicpu.op_none(a_i32_add));
-                  decstack(list,1);
-                end;
+              keepoffset:=can_be_memarg_offset(ref);
+              load_address;
               if dup then
-                begin
-                  a_load_reg_stack(list,voidpointertype,ref.base);
-                  if assigned(ref.symbol) then
-                    begin
-                      list.Concat(taicpu.op_sym(a_i32_const,ref.symbol));
-                      incstack(list,1);
-                      list.Concat(taicpu.op_none(a_i32_add));
-                      decstack(list,1);
-                    end;
-                  if ref.offset<0 then
-                    begin
-                      list.Concat(taicpu.op_const(a_i32_const,-ref.offset));
-                      incstack(list,1);
-                      list.Concat(taicpu.op_none(a_i32_sub));
-                      decstack(list,1);
-                    end
-                  else if ref.offset>0 then
-                    begin
-                      list.Concat(taicpu.op_const(a_i32_const,ref.offset));
-                      incstack(list,1);
-                      list.Concat(taicpu.op_none(a_i32_add));
-                      decstack(list,1);
-                    end;
-                end;
-              ref.offset:=0;
+                load_address;
+              if not keepoffset then
+                ref.offset:=0;
               ref.symbol:=nil;
               ref.base:=NR_NO;
               result:=1;
@@ -1401,16 +1457,58 @@ implementation
         end;
     end;
 
+  procedure thlcgwasm.gen_load_para_value(list: TAsmList);
+    var
+      i: longint;
+      currpara: tparavarsym;
+    begin
+      { allocate the registers of the parameters that are not kept in memory }
+      if not(po_assembler in current_procinfo.procdef.procoptions) then
+        for i:=0 to current_procinfo.procdef.paras.count-1 do
+          begin
+            currpara:=tparavarsym(current_procinfo.procdef.paras[i]);
+            if currpara.is_used and
+               (currpara.initialloc.loc in [LOC_CREGISTER,LOC_CFPUREGISTER]) then
+              begin
+                gen_alloc_regvar(list,currpara,true);
+                varsym_set_localloc(list,currpara);
+              end;
+          end;
+      inherited;
+    end;
+
   procedure thlcgwasm.gen_load_cgpara_loc(list: TAsmList; vardef: tdef; const para: TCGPara; var destloc: tlocation; reusepara: boolean);
+    var
+      href: treference;
     begin
       { support loading a function result (from the evaluation stack), to a register }
       if assigned(para.location) and (not assigned(para.location^.next)) and
          (para.location^.loc in [LOC_REFERENCE,LOC_CREFERENCE]) and
          (para.location^.reference.index=NR_EVAL_STACK_BASE) and
          (para.location^.reference.offset=0) and
-         (def_cgsize(para.location^.Def)=destloc.size) and
-         (destloc.loc=LOC_REGISTER) then
-        a_load_stack_loc(list,para.location^.Def,destloc)
+         (((destloc.loc=LOC_REGISTER) and
+           (is_64bit(para.location^.Def)=(destloc.size in [OS_64,OS_S64]))) or
+          (destloc.loc=LOC_FPUREGISTER)) then
+        begin
+          { the unused bits of small results are not defined }
+          if (destloc.loc=LOC_REGISTER) and
+             (destloc.size in [OS_8,OS_S8,OS_16,OS_S16]) then
+            resize_stack_int_val(list,s32inttype,cgsize_orddef(destloc.size),false);
+          a_load_stack_loc(list,para.location^.Def,destloc);
+        end
+      { a parameter that is kept in a WebAssembly local }
+      else if assigned(para.location) and (not assigned(para.location^.next)) and
+         (para.location^.loc in [LOC_REFERENCE,LOC_CREFERENCE]) and
+         (destloc.loc in [LOC_CREGISTER,LOC_CFPUREGISTER]) then
+        begin
+          reference_reset_base(href,voidstackpointertype,para.location^.reference.index,para.location^.reference.offset,ctempposinvalid,para.alignment,[]);
+          a_load_ref_stack(list,para.def,href,prepare_stack_for_ref(list,href,false));
+          { the unused bits of small parameters are not defined }
+          if (destloc.loc=LOC_CREGISTER) and
+             (destloc.size in [OS_8,OS_S8,OS_16,OS_S16]) then
+            resize_stack_int_val(list,s32inttype,cgsize_orddef(destloc.size),false);
+          a_load_stack_reg(list,para.def,destloc.register);
+        end
       else
         inherited;
     end;
@@ -1516,7 +1614,9 @@ implementation
     var
       tmpref: treference;
     begin
-      if is_methodptr_like_type(tosize) and (loc.loc in [LOC_REGISTER,LOC_CREGISTER]) then
+      { the value can also be a 64-bit integer that was typecasted to such a record: one register }
+      if is_methodptr_like_type(tosize) and (loc.loc in [LOC_REGISTER,LOC_CREGISTER]) and
+         (loc.registerhi<>NR_NO) then
         begin
           tmpref:=ref;
           a_load_reg_ref(list,voidcodepointertype,voidcodepointertype,loc.register,tmpref);
@@ -2194,13 +2294,49 @@ implementation
     end;
 
   procedure thlcgwasm.g_proc_entry(list: TAsmList; localsize: longint; nostackframe: boolean);
+
+    function uses_frame_pointer: boolean;
+      var
+        hp: tai;
+        i: longint;
+      begin
+        result:=false;
+        hp:=tai(current_procinfo.aktproccode.first);
+        while assigned(hp) do
+          begin
+            if hp.typ=ait_instruction then
+              for i:=0 to taicpu(hp).ops-1 do
+                if (taicpu(hp).oper[i]^.typ=top_reg) and
+                   (taicpu(hp).oper[i]^.reg=NR_LOCAL_FRAME_POINTER_REG) then
+                  exit(true);
+            hp:=tai(hp.next);
+          end;
+      end;
+
+    { The stack pointer does not have to be saved and restored if the routine has
+      no stack frame, because every routine it calls leaves it as it was. The
+      exception are routines that are left because of an exception, so a routine
+      that might catch one has to restore it. }
+    function needs_stack_pointer(pd: tcpuprocdef; localsize: longint): boolean;
+      begin
+        result:=
+          (localsize<>0) or
+          { see g_copyvaluepara_openarray }
+          (pi_has_open_array_parameter in current_procinfo.flags) or
+          ((current_procinfo.flags*[pi_uses_exceptions,pi_needs_implicit_finally,pi_has_implicit_finally,pi_has_assembler_block]<>[]) and
+           { pure assembler routines have to do this themselves }
+           not(po_assembler in pd.procoptions)) or
+          (pd.base_pointer_ref.base=NR_LOCAL_STACK_POINTER_REG) or
+          uses_frame_pointer;
+      end;
+
     var
       pd: tcpuprocdef;
     begin
       pd:=tcpuprocdef(current_procinfo.procdef);
       g_procdef(list,pd,false);
 
-      if not nostackframe then
+      if not nostackframe and needs_stack_pointer(pd,localsize) then
         begin
 
           ttgwasm(tg).allocframepointer(list,pd.frame_pointer_ref);
@@ -2225,7 +2361,14 @@ implementation
             incstack(list,1);
             list.Concat(taicpu.op_sym(a_global_set,RefStackPointerSym));
             decstack(list,1);
-          end;
+          end
+          else if uses_frame_pointer then
+            begin
+              list.Concat(taicpu.op_ref(a_local_get,pd.base_pointer_ref));
+              incstack(list,1);
+              list.Concat(taicpu.op_ref(a_local_set,pd.frame_pointer_ref));
+              decstack(list,1);
+            end;
         end;
     end;
 
@@ -2234,7 +2377,9 @@ implementation
       pd: tcpuprocdef;
     begin
       pd:=tcpuprocdef(current_procinfo.procdef);
-      if not nostackframe then
+      { see g_proc_entry }
+      if not nostackframe and
+         (pd.base_pointer_ref.base=NR_LOCAL_STACK_POINTER_REG) then
         begin
           list.Concat(taicpu.op_ref(a_local_get,pd.base_pointer_ref));
           incstack(list,1);
@@ -2598,14 +2743,81 @@ implementation
         list.Concat(tai_functype.create(pd.mangledname,tcpuprocdef(pd).create_functype,is_forward));
     end;
 
+  procedure thlcgwasm.g_copyvaluepara_openarray(list: TAsmList; const ref: treference; const lenloc: tlocation; arrdef: tarraydef; destreg: tregister);
+    var
+      sizereg,sourcereg,lenreg: tregister;
+      cgpara1,cgpara2,cgpara3: TCGPara;
+      ptrarrdef: tdef;
+      pd: tprocdef;
+    begin
+      { The copy is allocated on the linear stack. The locals are addressed with the
+        frame pointer, and the exit code restores the stack pointer, also if the
+        routine is left because of an exception. }
+      include(current_procinfo.flags,pi_has_open_array_parameter);
+
+      ptrarrdef:=cpointerdef.getreusable(arrdef);
+      lenreg:=getintregister(list,sizesinttype);
+      a_load_loc_reg(list,sizesinttype,sizesinttype,lenloc,lenreg);
+      sizereg:=getintregister(list,sizesinttype);
+      a_op_const_reg_reg(list,OP_ADD,sizesinttype,1,lenreg,sizereg);
+      a_op_const_reg(list,OP_IMUL,sizesinttype,arrdef.elesize,sizereg);
+      sourcereg:=getaddressregister(list,ptrarrdef);
+      a_loadaddr_ref_reg(list,arrdef,ptrarrdef,ref,sourcereg);
+
+      { destination:=(stack pointer-size) and not(15) }
+      list.Concat(taicpu.op_sym(a_global_get,RefStackPointerSym));
+      incstack(list,1);
+      a_op_reg_stack(list,OP_SUB,sizesinttype,sizereg);
+      a_op_const_stack(list,OP_AND,sizesinttype,-16);
+      a_load_stack_reg(list,ptrarrdef,destreg);
+      a_load_reg_stack(list,ptrarrdef,destreg);
+      list.Concat(taicpu.op_sym(a_global_set,RefStackPointerSym));
+      decstack(list,1);
+
+      pd:=search_system_proc('MOVE');
+      cgpara1.init;
+      cgpara2.init;
+      cgpara3.init;
+      paramanager.getcgtempparaloc(list,pd,1,cgpara1);
+      paramanager.getcgtempparaloc(list,pd,2,cgpara2);
+      paramanager.getcgtempparaloc(list,pd,3,cgpara3);
+      a_load_reg_cgpara(list,ptrarrdef,sourcereg,cgpara1);
+      a_load_reg_cgpara(list,ptrarrdef,destreg,cgpara2);
+      a_load_reg_cgpara(list,sizesinttype,sizereg,cgpara3);
+      paramanager.freecgpara(list,cgpara3);
+      paramanager.freecgpara(list,cgpara2);
+      paramanager.freecgpara(list,cgpara1);
+      g_call_system_proc(list,pd,[@cgpara1,@cgpara2,@cgpara3],nil).resetiftemp;
+      cgpara3.done;
+      cgpara2.done;
+      cgpara1.done;
+    end;
+
+  procedure thlcgwasm.g_releasevaluepara_openarray(list: TAsmList; arrdef: tarraydef; const l: tlocation);
+    begin
+      { the copy is on the stack }
+    end;
+
   procedure thlcgwasm.g_maybe_checkforexceptions(list: TasmList);
     var
+      href: treference;
       pd: tprocdef;
     begin
       if ts_wasm_bf_exceptions in current_settings.targetswitches then
         begin
-          pd:=search_system_proc('fpc_raised_exception_flag');
-          g_call_system_proc(list,pd,[],nil).resetiftemp;
+          if ts_wasm_threads in current_settings.targetswitches then
+            begin
+              pd:=search_system_proc('fpc_raised_exception_flag');
+              g_call_system_proc(list,pd,[],nil).resetiftemp;
+            end
+          else
+            begin
+              { this is done after every call, so don't call another routine for it }
+              reference_reset_symbol(href,current_asmdata.RefAsmSymbol('FPC_WASM_RAISED_EXCEPTION',AT_DATA),0,1,[]);
+              if not(cs_compilesystem in current_settings.moduleswitches) then
+                current_module.add_extern_asmsym('FPC_WASM_RAISED_EXCEPTION',AB_EXTERNAL,AT_DATA);
+              a_load_ref_stack(list,pasbool1type,href,prepare_stack_for_ref(list,href,false));
+            end;
 
           decstack(current_asmdata.CurrAsmList,1);
 

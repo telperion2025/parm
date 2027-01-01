@@ -55,7 +55,7 @@ interface
 implementation
 
     uses
-      globals, globtype, verbose, aasmdata, defutil, tgobj, hlcgcpu, symconst, symsym, symcpu;
+      globals, globtype, verbose, aasmdata, defutil, tgobj, hlcgcpu, ncgutil, symconst, symsym, symcpu;
 
       { twasmcallparanode }
 
@@ -149,8 +149,17 @@ implementation
 
     procedure twasmcallnode.set_result_location(realresdef: tstoreddef);
       begin
-        // default implementation is placing the return value on LOC_REGISTER.
-        // WebAssembly always returns the value on stack.
+        { WebAssembly returns the value on the evaluation stack. Simple types are moved to a register,
+          that is, a local variable; for the others, the type there can be different. }
+        if not is_wasm_reference_type(realresdef) and
+           ((realresdef.typ in [orddef,enumdef,pointerdef,classrefdef]) or
+            is_class(realresdef) or
+            is_single(realresdef) or
+            is_double(realresdef)) then
+          begin
+            location_allocate_register(current_asmdata.CurrAsmList,location,realresdef,false);
+            exit;
+          end;
         location_reset_ref(location,LOC_REFERENCE,def_cgsize(realresdef),1,[]);
         tg.gethltemp(current_asmdata.CurrAsmList,realresdef,retloc.intsize,tt_normal,location.reference);
       end;

@@ -132,12 +132,11 @@ interface
             internalerror(2011010402);
         end;
 
-        { swap the operands to make it easier for the optimizer to optimize
-          the operand stack slot reloading (non-commutative operations must
-          always be in the correct order though) }
+        { load the operand that has been calculated last first, so that it can
+          stay on the operand stack (non-commutative operations must always be
+          in the correct order though) }
         if (commutative and
-            (left.location.loc in [LOC_FPUREGISTER,LOC_CFPUREGISTER]) and
-            (right.location.loc in [LOC_FPUREGISTER,LOC_CFPUREGISTER])) or
+            (right.location.loc=LOC_FPUREGISTER)) or
            (not commutative and
             (nf_swapped in flags)) then
           swapleftright;

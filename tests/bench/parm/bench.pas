@@ -1,7 +1,7 @@
 {$mode delphi}{$H+}{$ifndef CHECKS}{$R-}{$endif}{$Q-}{$POINTERMATH ON}{$MINFPCONSTPREC 64}{$ifndef delphidefault}{$EXCESSPRECISION OFF}{$endif}
 { Same algorithms as bench.cpp.  usage: bench <name> <n> }
 program bench;
-uses {$ifdef usecmem}cmem,{$endif} SysUtils, unixtype, {$ifdef linux}linux,{$endif} Generics.Collections;
+uses {$ifdef usecmem}cmem,{$endif} SysUtils, {$ifdef wasi}wasiapi,{$else}unixtype,{$endif} {$ifdef linux}linux,{$endif} Generics.Collections;
 {$ifdef darwin}
 const CLOCK_MONOTONIC=6;
 function clock_gettime(id:LongInt; t:ptimespec):LongInt; cdecl; external 'c' name 'clock_gettime';
@@ -214,8 +214,13 @@ begin
   Result:=s+u64(m.Count);m.Free;
 end;
 function now_:Double;
+{$ifdef wasi}
+var t:__wasi_timestamp_t;
+begin __wasi_clock_time_get(__WASI_CLOCKID_MONOTONIC,1,@t);Result:=int64(t)/1e6; end;
+{$else}
 var t:timespec;
 begin clock_gettime(CLOCK_MONOTONIC,@t);Result:=int64(t.tv_sec)*1000000000+t.tv_nsec;Result:=Result/1e6; end;
+{$endif}
 var s:string; n:Integer; f,t:Double; r:u64; isf:Boolean;
 begin
   if ParamCount<2 then Halt(2);

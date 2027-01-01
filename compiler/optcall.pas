@@ -293,7 +293,7 @@ unit optcall;
       begin
         result:=
           (is_integer(def) and (def.size<=sizeof(aint))) or
-{$if defined(aarch64) or defined(x86_64)}
+{$if defined(aarch64) or defined(x86_64) or defined(wasm)}
           (is_single(def) or is_double(def)) or
 {$endif}
           (def.typ=enumdef) or

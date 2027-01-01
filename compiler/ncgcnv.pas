@@ -191,7 +191,13 @@ interface
               hlcg.g_ptrtypecast_ref(current_asmdata.CurrAsmList,cpointerdef.getreusable(left.resultdef),cpointerdef.getreusable(resultdef),location.reference)
 {$ifdef cpuhighleveltarget}
             { high level targets require the types to be correct in all cases }
-            else if left.resultdef<>resultdef then
+            else if (left.resultdef<>resultdef)
+{$ifdef wasm}
+               { WebAssembly locals have no Pascal types, and a register variable must stay itself
+                 when something is assigned to its typecast }
+               and not(location.loc in [LOC_REGISTER,LOC_CREGISTER])
+{$endif wasm}
+               then
               hlcg.location_force_reg(current_asmdata.CurrAsmList,location,left.resultdef,resultdef,false);
 {$endif cpuhighleveltarget}
           end;

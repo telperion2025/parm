@@ -67,7 +67,7 @@ unit optinvexpr;
       procinfo;
 
     const
-{$ifdef aarch64}
+{$if defined(aarch64) or defined(wasm)}
       { floating point registers that may be used in a loop afterwards }
       maxrealused = 22;
 {$else}

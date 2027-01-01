@@ -320,6 +320,7 @@ implementation
             paraloc1.done;
             hlcg.allocallcpuregisters(current_asmdata.CurrAsmList);
             hlcg.a_call_name(current_asmdata.CurrAsmList,pd,'FPC_CHECKPOINTER',[@paraloc1],nil,false);
+            hlcg.g_maybe_checkforexceptions(current_asmdata.CurrAsmList);
             hlcg.deallocallcpuregisters(current_asmdata.CurrAsmList);
             include(current_settings.moduleswitches,cs_checkpointer_called);
           end;
@@ -412,6 +413,7 @@ implementation
                     paramanager.freecgpara(current_asmdata.CurrAsmList,paraloc1);
                     hlcg.allocallcpuregisters(current_asmdata.CurrAsmList);
                     hlcg.a_call_name(current_asmdata.CurrAsmList,pd,'FPC_CHECKPOINTER',[@paraloc1],nil,false);
+                    hlcg.g_maybe_checkforexceptions(current_asmdata.CurrAsmList);
                     hlcg.deallocallcpuregisters(current_asmdata.CurrAsmList);
                     system.include(current_settings.moduleswitches,cs_checkpointer_called);
                   end;
@@ -808,6 +810,7 @@ implementation
                paramanager.freecgpara(current_asmdata.CurrAsmList,paraloc1);
                paramanager.freecgpara(current_asmdata.CurrAsmList,paraloc2);
                hlcg.g_call_system_proc(current_asmdata.CurrAsmList,pd,[@paraloc1,@paraloc2],nil).resetiftemp;
+               hlcg.g_maybe_checkforexceptions(current_asmdata.CurrAsmList);
             end;
          { for regular arrays, we don't have to do anything because the index has been
            type converted to the index type, which already inserted a range check if
@@ -852,6 +855,7 @@ implementation
               paramanager.freecgpara(current_asmdata.CurrAsmList,paraloc1);
               paramanager.freecgpara(current_asmdata.CurrAsmList,paraloc2);
               hlcg.g_call_system_proc(current_asmdata.CurrAsmList,pd,[@paraloc1,@paraloc2],nil).resetiftemp;
+              hlcg.g_maybe_checkforexceptions(current_asmdata.CurrAsmList);
             end;
 
           st_shortstring:

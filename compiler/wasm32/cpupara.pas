@@ -122,7 +122,7 @@ implementation
           stringdef :
             result:= (tstringdef(def).stringtype in [st_shortstring,st_longstring]);
           procvardef :
-            result:=not(calloption in cdecl_pocalls) and not tprocvardef(def).is_addressonly;
+            result:=not tprocvardef(def).is_addressonly;
           setdef :
             result:=not is_smallset(def);
           else
@@ -347,6 +347,10 @@ implementation
                   exit(false);
                 if (tstoreddef(tfieldvarsym(def.symtable.symlist[i]).vardef).typ=arraydef) and
                   not is_singleton_scalar_array(tarraydef(tfieldvarsym(def.symtable.symlist[i]).vardef)) then
+                  exit(false);
+                { a method pointer consists of two pointers }
+                if (tstoreddef(tfieldvarsym(def.symtable.symlist[i]).vardef).typ=procvardef) and
+                  not tprocvardef(tfieldvarsym(def.symtable.symlist[i]).vardef).is_addressonly then
                   exit(false);
               end;
           end;

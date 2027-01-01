@@ -113,5 +113,6 @@
         'i64.atomic.rmw8.cmpxchg_u', 'i64.atomic.rmw16.cmpxchg_u', 'i64.atomic.rmw32.cmpxchg_u',
         'i64.atomic.rmw.cmpxchg',
         // atomic memory accesses - wait and notify operators
-        'memory.atomic.wait32', 'memory.atomic.wait64', 'memory.atomic.notify', 'atomic.fence'
-
+        'memory.atomic.wait32', 'memory.atomic.wait64', 'memory.atomic.notify', 'atomic.fence',
+        // 128-bit SIMD
+        {$i simdstr.inc}

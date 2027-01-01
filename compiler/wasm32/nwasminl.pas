@@ -47,6 +47,7 @@ interface
         procedure second_round_real;override;
         procedure second_high; override;
         procedure second_popcnt;override;
+        procedure second_BsfBsr;override;
         procedure second_memory_size;
         procedure second_memory_grow;
         procedure second_memory_fill;
@@ -80,7 +81,7 @@ implementation
       cgbase,cgutils,
       hlcgobj,hlcgcpu,
       defutil,pass_2,verbose,
-      symtype,symdef,symcpu,
+      nutils,symtype,symdef,symcpu,
       tgobj,tgcpu;
 
 {*****************************************************************************
@@ -329,6 +330,77 @@ implementation
         location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
         location.register:=hlcg.getregisterfordef(current_asmdata.CurrAsmList,resultdef);
         thlcgwasm(hlcg).a_load_stack_loc(current_asmdata.CurrAsmList,resultdef,location);
+      end;
+
+
+    procedure twasminlinenode.second_BsfBsr;
+      var
+        is64 : boolean;
+
+      { the operand without anything in the bits that don't belong to it }
+      procedure push_bits;
+        begin
+          current_asmdata.CurrAsmList.Concat(taicpu.op_reg(a_local_get,left.location.register));
+          if left.resultdef.size<4 then
+            begin
+              current_asmdata.CurrAsmList.Concat(taicpu.op_const(a_i32_const,(1 shl (left.resultdef.size*8))-1));
+              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_and));
+            end;
+        end;
+
+      begin
+        secondpass(left);
+
+        hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,true);
+        is64:=is_64bit(left.resultdef);
+        if inlinenumber=in_bsr_x then
+          begin
+            { clz is the size in bits if the operand is 0, so this gives the 255 that is expected then }
+            current_asmdata.CurrAsmList.Concat(taicpu.op_const(a_i32_const,31+32*ord(is64)));
+            push_bits;
+            if is64 then
+              begin
+                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_clz));
+                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_wrap_i64));
+              end
+            else
+              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_clz));
+            current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_sub));
+            if not node_not_zero(left) then
+              begin
+                current_asmdata.CurrAsmList.Concat(taicpu.op_const(a_i32_const,255));
+                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_and));
+              end;
+          end
+        else
+          begin
+            if not node_not_zero(left) then
+              current_asmdata.CurrAsmList.Concat(taicpu.op_const(a_i32_const,255));
+            push_bits;
+            if is64 then
+              begin
+                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_ctz));
+                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_wrap_i64));
+              end
+            else
+              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_ctz));
+            if not node_not_zero(left) then
+              begin
+                { 255 if the operand is 0 }
+                push_bits;
+                if is64 then
+                  current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_eqz))
+                else
+                  current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i32_eqz));
+                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_select));
+              end;
+          end;
+
+        location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+        location.register:=hlcg.getregisterfordef(current_asmdata.CurrAsmList,resultdef);
+        if is_64bit(resultdef) then
+          current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_extend_i32_u));
+        current_asmdata.CurrAsmList.Concat(taicpu.op_reg(a_local_set,location.register));
       end;
 
 
