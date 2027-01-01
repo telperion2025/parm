@@ -2,7 +2,7 @@
   read here, and armcode knows what becomes of them. Places within a page
   can be written as GNU's assembler has them, :lo12:name, or as Apple's,
   name@PAGEOFF.
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit asmarm;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

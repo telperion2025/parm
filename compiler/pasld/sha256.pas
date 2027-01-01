@@ -1,6 +1,6 @@
 { sha256.pas - SHA-256, with which macOS checks the pages of a program.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit sha256;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

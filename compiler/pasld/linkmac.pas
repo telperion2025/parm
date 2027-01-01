@@ -10,7 +10,7 @@
   the program were when it was made, not by whom; but without one nothing
   runs on Apple's processors.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit linkmac;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

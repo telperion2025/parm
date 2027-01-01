@@ -7,7 +7,7 @@
   can be left out if nobody needs it, or if another file has the same one. A
   file that says nothing of the kind has one atom for each section.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit maccore;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

@@ -15,7 +15,7 @@
   symbol and the next, an atom, if the file says that it can (subsections).
   So distances between atoms are for the linker, even within a section.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit objfile;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}
