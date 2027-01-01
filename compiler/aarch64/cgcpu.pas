@@ -109,6 +109,7 @@ interface
         procedure adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);override;
         procedure g_profilecode(list: TAsmList);override;
        private
+        function mul_by_shift(list: TAsmList; size: tcgsize; a: tcgint; src, dst: tregister): boolean;
         { offset is the stack pointer offset behind the save area if the stack
           pointer has already got its final value, or -1 to save with push }
         function save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister; offset: longint): longint;
@@ -1476,6 +1477,51 @@ implementation
       end;
 
 
+    { Multiplication by 2^n+1, 2^n-1 and (2^n+1)*2^k: at most two instructions, like
+      loading the constant and multiplying, but those take longer }
+    function tcgaarch64.mul_by_shift(list: TAsmList; size: tcgsize; a: tcgint; src, dst: tregister): boolean;
+      var
+        v: qword;
+        n, k: longint;
+        so: tshifterop;
+        hreg: tregister;
+      begin
+        result:=false;
+        if not(cs_opt_level1 in current_settings.optimizerswitches) then
+          exit;
+        v:=qword(a);
+        if tcgsize2size[size]<8 then
+          v:=v and ((qword(1) shl (tcgsize2size[size]*8))-1);
+        if (v<3) or (v>high(int64)) then
+          exit;
+        shifterop_reset(so);
+        so.shiftmode:=SM_LSL;
+        { 3 is also 2+1, which is shorter }
+        if (v<>3) and (v<>qword(high(int64))) and ispowerof2(int64(v)+1,n) then
+          begin
+            if n>=tcgsize2size[size]*8 then
+              exit;
+            hreg:=getintregister(list,size);
+            list.concat(taicpu.op_reg_reg_const(A_LSL,hreg,src,n));
+            list.concat(taicpu.op_reg_reg_reg(A_SUB,dst,hreg,src));
+            exit(true);
+          end;
+        k:=BsfQWord(v);
+        v:=v shr k;
+        if (v<3) or not ispowerof2(int64(v)-1,n) then
+          exit;
+        so.shiftimm:=n;
+        if k=0 then
+          hreg:=dst
+        else
+          hreg:=getintregister(list,size);
+        list.concat(taicpu.op_reg_reg_reg_shifterop(A_ADD,hreg,src,src,so));
+        if k<>0 then
+          list.concat(taicpu.op_reg_reg_const(A_LSL,dst,hreg,k));
+        result:=true;
+      end;
+
+
     procedure tcgaarch64.a_op_const_reg_reg(list: TAsmList; op: topcg; size: tcgsize; a: tcgint; src, dst: tregister);
       var
         l: tlocation;
@@ -1631,6 +1677,9 @@ implementation
           OP_IMUL,
           OP_DIV,
           OP_IDIV:
+            if (op in [OP_DIV,OP_IDIV]) or
+               setflags or
+               not mul_by_shift(list,size,a,src,dst) then
             begin
               constreg:=getintregister(list,size);
               a_load_const_reg(list,size,a,constreg);

@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optinvexpr,optassoc,
+       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optinvexpr,optsearch,optassoc,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1373,6 +1373,8 @@ implementation
          begin
            RedoDFA:=MoveCalculationsOutOfLoops(code) or RedoDFA;
            RedoDFA:=MoveOutOfLoops(code) or RedoDFA;
+           if cs_opt_level3 in current_settings.optimizerswitches then
+             RedoDFA:=PrepareNextIndex(code) or RedoDFA;
          end;
 {$endif llvm}
 

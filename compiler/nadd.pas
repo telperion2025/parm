@@ -4730,7 +4730,10 @@ const
 
       function is_32to64typeconv(n: tnode): boolean;
         begin
+          { the 64 bit conversion has already been removed if this is done a second
+            time, and one that changes the sign has to be kept }
           result := (n.nodetype = typeconvn) and
+                    is_64bit(n.resultdef) and
                     is_integer(ttypeconvnode(n).left.resultdef) and
                     not is_64bit(ttypeconvnode(n).left.resultdef);
         end;
