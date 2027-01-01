@@ -61,7 +61,7 @@ interface
       aasmtai,aasmdata,aasmcpu,defutil,
       cgbase,cgcpu,cgutils,
       cpupara,
-      ncon,nset,nadd,nmat,
+      ncon,nset,nadd,nmat,nutils,
       hlcgobj, ncgutil,cgobj,pass_2;
 
 {*****************************************************************************
@@ -465,7 +465,7 @@ interface
         end;
 
       var
-        operand,other : tnode;
+        mul,operand,other : tnode;
         shift : longint;
         so : tshifterop;
         hreg : tregister;
@@ -480,18 +480,23 @@ interface
            (left.resultdef.size<>resultdef.size) or
            (right.resultdef.size<>resultdef.size) then
           exit;
-        if not suitable(right,operand,shift) then
-          begin
-            if (nodetype=subn) or not suitable(left,operand,shift) then
-              exit;
-            swapleftright;
-          end;
+        mul:=right;
         other:=left;
-        if other.nodetype=ordconstn then
+        if not suitable(mul,operand,shift) then
+          begin
+            mul:=left;
+            other:=right;
+            if (nodetype=subn) or not suitable(mul,operand,shift) then
+              exit;
+          end;
+        { a call could change a variable of the other side: keep the order then }
+        if (other.nodetype=ordconstn) or
+           might_have_sideeffects(other) or
+           might_have_sideeffects(operand) then
           exit;
         secondpass(other);
         { the multiplication itself is not executed }
-        include(right.transientflags,tnf_do_not_execute);
+        include(mul.transientflags,tnf_do_not_execute);
         secondpass(operand);
         if not(operand.location.loc in [LOC_REGISTER,LOC_CREGISTER]) then
           hlcg.location_force_reg(current_asmdata.CurrAsmList,operand.location,operand.resultdef,operand.resultdef,true);

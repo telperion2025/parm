@@ -65,6 +65,26 @@ function unsignedfactor(x : dword) : qword;noinline;
     result:=qword(dword(i+x)*7);
   end;
 
+{ the function changes the variable that has been multiplied before the call }
+var
+  g : int64;
+
+function change(x : int64) : int64;noinline;
+  begin
+    g:=g+x;
+    result:=x;
+  end;
+
+procedure withcall;noinline;
+  begin
+    g:=5;
+    g:=g*7+change(100);
+    check(g,135,41);
+    g:=5;
+    g:=g*31-change(100);
+    check(g,55,42);
+  end;
+
 const
   values : array[0..7] of int64 = (0,1,-1,77,-1000,$7fffffff,-$80000000,$123456789abcdef);
 var
@@ -77,6 +97,7 @@ begin
         test32(longint(values[i]),longint(values[j]));
         testu32(dword(values[i]),dword(values[j]));
       end;
+  withcall;
   if unsignedfactor($80000000)<>qword($80000007)*7 then
     begin
       writeln('unsigned factor');
