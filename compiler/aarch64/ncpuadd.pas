@@ -42,6 +42,7 @@ interface
           procedure second_cmpboolean;override;
           procedure second_cmpsmallset;override;
           procedure second_cmpordinal;override;
+          function try_add_mul : boolean;
           procedure second_addordinal;override;
           procedure second_add64bit; override;
           procedure second_cmp64bit; override;
@@ -60,7 +61,7 @@ interface
       aasmtai,aasmdata,aasmcpu,defutil,
       cgbase,cgcpu,cgutils,
       cpupara,
-      ncon,nset,nadd,nmat,
+      ncon,nset,nadd,nmat,nutils,
       hlcgobj, ncgutil,cgobj,pass_2;
 
 {*****************************************************************************
@@ -427,13 +428,106 @@ interface
       end;
 
 
+    { y+x*(2^n-1) and y-x*(2^n-1): x-x*2^n is a single instruction }
+    function taarch64addnode.try_add_mul : boolean;
+
+      function suitable(n : tnode;out operand : tnode;out shift : longint) : boolean;
+        var
+          v : qword;
+          c : tnode;
+        begin
+          result:=false;
+          if (n.nodetype<>muln) or
+             (cs_check_overflow in n.localswitches) or
+             not is_integer(n.resultdef) or
+             (n.resultdef.size<>resultdef.size) then
+            exit;
+          if taddnode(n).right.nodetype=ordconstn then
+            begin
+              c:=taddnode(n).right;
+              operand:=taddnode(n).left;
+            end
+          else
+            begin
+              c:=taddnode(n).left;
+              operand:=taddnode(n).right;
+            end;
+          if (c.nodetype<>ordconstn) or
+             (operand.nodetype=ordconstn) or
+             not is_integer(operand.resultdef) or
+             (operand.resultdef.size<>resultdef.size) then
+            exit;
+          v:=qword(tordconstnode(c).value.svalue);
+          if resultdef.size=4 then
+            v:=v and $ffffffff;
+          { multiplying by 3 takes only one instruction }
+          result:=(v>3) and (v<qword(high(longint))) and ispowerof2(int64(v)+1,shift);
+        end;
+
+      var
+        mul,operand,other : tnode;
+        shift : longint;
+        so : tshifterop;
+        hreg : tregister;
+        op : tasmop;
+      begin
+        result:=false;
+        if not(nodetype in [addn,subn]) or
+           not(cs_opt_level2 in current_settings.optimizerswitches) or
+           (cs_check_overflow in localswitches) or
+           not is_integer(resultdef) or
+           not(resultdef.size in [4,8]) or
+           (left.resultdef.size<>resultdef.size) or
+           (right.resultdef.size<>resultdef.size) then
+          exit;
+        mul:=right;
+        other:=left;
+        if not suitable(mul,operand,shift) then
+          begin
+            mul:=left;
+            other:=right;
+            if (nodetype=subn) or not suitable(mul,operand,shift) then
+              exit;
+          end;
+        { a call could change a variable of the other side: keep the order then }
+        if (other.nodetype=ordconstn) or
+           might_have_sideeffects(other) or
+           might_have_sideeffects(operand) then
+          exit;
+        secondpass(other);
+        { the multiplication itself is not executed }
+        include(mul.transientflags,tnf_do_not_execute);
+        secondpass(operand);
+        if not(operand.location.loc in [LOC_REGISTER,LOC_CREGISTER]) then
+          hlcg.location_force_reg(current_asmdata.CurrAsmList,operand.location,operand.resultdef,operand.resultdef,true);
+        if not(other.location.loc in [LOC_REGISTER,LOC_CREGISTER]) then
+          hlcg.location_force_reg(current_asmdata.CurrAsmList,other.location,other.resultdef,other.resultdef,true);
+        set_result_location_reg;
+        hreg:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
+        shifterop_reset(so);
+        so.shiftmode:=SM_LSL;
+        so.shiftimm:=shift;
+        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_SUB,hreg,
+          operand.location.register,operand.location.register,so));
+        if nodetype=addn then
+          op:=A_SUB
+        else
+          op:=A_ADD;
+        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(op,location.register,other.location.register,hreg));
+        result:=true;
+      end;
+
+
     procedure taarch64addnode.second_addordinal;
       const
         multops: array[boolean] of TAsmOp = (A_SMULL,A_UMULL);
       var
         unsigned: boolean;
         logical_not_op: TAsmOp;
+        shift: longint;
       begin
+        if try_add_mul then
+          exit;
         { 32x32->64 multiplication }
         if (nodetype=muln) and
            is_32bit(left.resultdef) and
@@ -443,6 +537,19 @@ interface
             unsigned:=not(is_signed(left.resultdef)) or
                       not(is_signed(right.resultdef));
             pass_left_right;
+            { 2^n+1: shift and add }
+            if (cs_opt_level2 in current_settings.optimizerswitches) and
+               (right.location.loc=LOC_CONSTANT) and
+               (is_signed(left.resultdef)<>unsigned) and
+               (right.location.value>=3) and (right.location.value<high(longint)) and
+               ispowerof2(int64(right.location.value)-1,shift) then
+              begin
+                hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,resultdef,true);
+                location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+                location.register:=cg.getintregister(current_asmdata.CurrAsmList,def_cgsize(resultdef));
+                cg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_IMUL,OS_S64,right.location.value,left.location.register,location.register);
+                exit;
+              end;
             force_reg_left_right(true,true);
             { force_reg_left_right can leave right as a LOC_CONSTANT (we can't
               say "a constant register is okay, but an ordinal constant isn't) }

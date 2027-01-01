@@ -75,6 +75,7 @@ Interface
         function PostPeepholeOptAND(var p: tai): Boolean;
         function FlagsUsedAfterJump(jump: tai): boolean;
         function MergeCompareAndJump(jump: tai): boolean;
+        function PostPeepholeOptMOV(var p: tai): boolean;
         function PostPeepholeOptLDR(var p: tai): boolean;
         function PostPeepholeOptUBFIZ(var p: tai): boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
@@ -2034,6 +2035,80 @@ Implementation
 
   { ubfiz x1,x0,#0,#32 only clears the upper 32 bits. This is the last pass, so
     that nothing takes the move for one that copies 32 of 32 bits any more }
+  { A search loop (see optsearch) doesn't have to wait for the copy of the index:
+
+      mov  w1,w0                          ldr  w2,[x3,w0,sxtw #2]
+      add  w0,w0,#1                 =>    mov  w1,w0
+      ldr  w2,[x3,w1,sxtw #2]             add  w0,w0,#1
+  }
+  function TCpuAsmOptimizer.PostPeepholeOptMOV(var p: tai): boolean;
+    var
+      hp1,hp2 : tai;
+      ref : preference;
+      old,new : tregister;
+
+    function usesreg(r,part : tregister) : boolean;
+      begin
+        result:=(r<>NR_NO) and (getregtype(r)=getregtype(part)) and (getsupreg(r)=getsupreg(part));
+      end;
+
+    begin
+      Result:=false;
+      if (taicpu(p).ops<>2) or
+         (taicpu(p).oper[1]^.typ<>top_reg) then
+        exit;
+      old:=taicpu(p).oper[0]^.reg;
+      new:=taicpu(p).oper[1]^.reg;
+      if (getregtype(old)<>R_INTREGISTER) or
+         (getregtype(new)<>R_INTREGISTER) or
+         (getsubreg(old)<>getsubreg(new)) or
+         (getsupreg(old)=getsupreg(new)) or
+         (getsupreg(old) in [RS_SP,RS_XZR]) or
+         (getsupreg(new) in [RS_SP,RS_XZR]) then
+        exit;
+      if not GetNextInstruction(p,hp1) or
+         (hp1.typ<>ait_instruction) or
+         not(taicpu(hp1).opcode in [A_ADD,A_SUB]) or
+         (taicpu(hp1).oppostfix<>PF_None) or
+         (taicpu(hp1).ops<>3) or
+         not MatchOperand(taicpu(hp1).oper[0]^,new) or
+         not MatchOperand(taicpu(hp1).oper[1]^,new) or
+         (taicpu(hp1).oper[2]^.typ<>top_const) then
+        exit;
+      if not GetNextInstruction(hp1,hp2) or
+         (hp2.typ<>ait_instruction) or
+         (taicpu(hp2).opcode<>A_LDR) or
+         (taicpu(hp2).ops<>2) or
+         (taicpu(hp2).oper[0]^.typ<>top_reg) or
+         (taicpu(hp2).oper[1]^.typ<>top_ref) then
+        exit;
+      ref:=taicpu(hp2).oper[1]^.ref;
+      if (ref^.addressmode<>AM_OFFSET) or
+         not(ref^.refaddr in [addr_no,addr_pageoffset,addr_gotpageoffset]) or
+         { the register that is loaded must not be needed before }
+         usesreg(taicpu(hp2).oper[0]^.reg,old) or
+         usesreg(taicpu(hp2).oper[0]^.reg,new) or
+         { the value after the addition }
+         usesreg(ref^.base,new) or
+         usesreg(ref^.index,new) or
+         { only the part that has been copied }
+         (usesreg(ref^.base,old) and (ref^.base<>old)) or
+         (usesreg(ref^.index,old) and (ref^.index<>old)) or
+         not(usesreg(ref^.base,old) or usesreg(ref^.index,old)) then
+        exit;
+      DebugMsg(SPeepholeOptimization + 'MovAddLdr2LdrMovAdd', p);
+      if ref^.base=old then
+        ref^.base:=new;
+      if ref^.index=old then
+        ref^.index:=new;
+      AllocRegBetween(taicpu(hp2).oper[0]^.reg,p,hp2,UsedRegs);
+      AsmL.Remove(hp2);
+      AsmL.InsertBefore(hp2,p);
+      p:=hp2;
+      Result:=true;
+    end;
+
+
   function TCpuAsmOptimizer.PostPeepholeOptUBFIZ(var p: tai): boolean;
     var
       hp1: tai;
@@ -2754,6 +2829,8 @@ Implementation
       if p.typ=ait_instruction then
         begin
           case taicpu(p).opcode of
+            A_MOV:
+              Result:=PostPeepholeOptMOV(p);
             A_LDR,
             A_LDUR:
               Result:=PostPeepholeOptLDR(p);
