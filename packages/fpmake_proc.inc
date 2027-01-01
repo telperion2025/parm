@@ -960,6 +960,12 @@ begin
 {$include vcl-compat/fpmake.pp}
 end;
 
+procedure add_vulkan(const ADirectory: string);
+begin
+  with Installer do
+{$include vulkan/fpmake.pp}
+end;
+
 procedure add_wasm_job(const ADirectory: string);
 begin
   with Installer do
