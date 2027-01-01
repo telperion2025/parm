@@ -157,6 +157,8 @@ unit optvect;
           values with a permanent register have room for permlanes iterations;
           stepregs are the ones for the increments of vo_index }
         function assignregs(n,permlanes : longint;out regs : tvecregs) : boolean;
+        { is there a sum whose order has to be kept? }
+        function hasordered : boolean;
         { decides which values are needed, merges multiplications and additions
           and chooses the number of iterations per round }
         function finish : boolean;
@@ -188,6 +190,10 @@ unit optvect;
       vec_overwrite_a = [vo_select];
       vec_overwrite_c = [vo_mla,vo_mls,vo_fma];
       vec_no_register = 255;
+      { operations per iteration from which on a loop with a sum whose order has to be
+        kept is vectorised, and the number of iterations it needs then }
+      vec_min_ordered_work = 8;
+      vec_min_ordered_iterations = 16;
 
     var
       cvecloopnode : tvecloopnodeclass = nil;
@@ -455,6 +461,17 @@ unit optvect;
       end;
 
 
+    function tvecplan.hasordered : boolean;
+      var
+        i : longint;
+      begin
+        for i:=0 to count-1 do
+          if values[i].live and values[i].ordered then
+            exit(true);
+        result:=false;
+      end;
+
+
     function tvecplan.finish : boolean;
 
       function singleuse(v : longint;op : tvecop) : boolean;
@@ -463,7 +480,7 @@ unit optvect;
         end;
 
       var
-        i,h,minmem,maxsize,n : longint;
+        i,h,minmem,maxsize,n,work : longint;
         regs : tvecregs;
       begin
         result:=false;
@@ -494,6 +511,20 @@ unit optvect;
             end;
         countuses;
         findlastuses;
+
+        { If the order of the additions has to be kept, they take most of the time of a
+          simple loop, and the scalar loop is as fast. Only when there is much to calculate
+          for each item it pays to do that for several items at once. }
+        if hasordered then
+          begin
+            work:=0;
+            for i:=0 to count-1 do
+              if values[i].live and not values[i].ordered and
+                 not(values[i].op in vec_persistent+[vo_load,vo_store,vo_ext,vo_trunc,vo_fext,vo_ftrunc]) then
+                inc(work);
+            if work<vec_min_ordered_work then
+              exit;
+          end;
 
         minmem:=16;
         maxsize:=1;
@@ -2667,7 +2698,10 @@ unit optvect;
         lanes:=plan.restlanes;
         if lanes=0 then
           lanes:=plan.mainlanes;
-        threshold:=max(lanes*2,8)+ord(needlast);
+        threshold:=max(lanes*2,8);
+        if plan.hasordered then
+          threshold:=max(threshold,vec_min_ordered_iterations);
+        inc(threshold,ord(needlast));
         fromconst:=loop.right.nodetype=ordconstn;
         if fromconst then
           fromvalue:=tordconstnode(loop.right).value;

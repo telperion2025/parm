@@ -78,7 +78,7 @@ function terms(const a,b : tdoubles;n : longint) : double;
     t:=-0.0;
     for i:=n-1 downto 0 do
       begin
-        s:=s+a[i]*b[i]-a[i]/b[i]+a[i];
+        s:=s+(a[i]+0.5)*b[i]-abs(a[i]/b[i]-1.5)*(a[i]-b[i])+a[i];
         t:=b[i]-a[i]+t;
       end;
     result:=s*t;
@@ -93,7 +93,7 @@ function termsslow(const a,b : tdoubles;n : longint) : double;
     t:=-0.0;
     for i:=n-1 downto 0 do
       begin
-        s:=s+a[i]*b[i]-a[i]/b[i]+a[i];
+        s:=s+(a[i]+0.5)*b[i]-abs(a[i]/b[i]-1.5)*(a[i]-b[i])+a[i];
         nothing;
         t:=b[i]-a[i]+t;
       end;
@@ -106,7 +106,7 @@ function singles(const a,b : tsingles;n : longint) : single;
   begin
     result:=0.1;
     for i:=0 to n-1 do
-      result:=result+a[i]*b[i];
+      result:=result+abs((a[i]+b[i])*(a[i]-b[i])/b[i]-a[i]*a[i])*a[i];
   end;
 
 function singlesslow(const a,b : tsingles;n : longint) : single;
@@ -116,7 +116,7 @@ function singlesslow(const a,b : tsingles;n : longint) : single;
     result:=0.1;
     for i:=0 to n-1 do
       begin
-        result:=result+a[i]*b[i];
+        result:=result+abs((a[i]+b[i])*(a[i]-b[i])/b[i]-a[i]*a[i])*a[i];
         nothing;
       end;
   end;
