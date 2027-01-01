@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optinvexpr,optsearch,optreturn,optassoc,
+       optloop,optscalar,optvect,optpair,optregvar,optforward,optloopinv,optinvexpr,optsearch,optreturn,optassoc,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1382,6 +1382,8 @@ implementation
 
 {$ifdef aarch64}
 {$ifndef llvm}
+       if [cs_opt_level3,cs_opt_scalarreplace]<=current_settings.optimizerswitches then
+         RedoDFA:=KeepValuesInRegisters(code) or RedoDFA;
        if cs_opt_nodecse in current_settings.optimizerswitches then
          StripIndexExtensions(code);
 {$endif llvm}

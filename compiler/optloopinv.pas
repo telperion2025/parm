@@ -79,9 +79,14 @@ unit optloopinv;
 {$ifdef aarch64}
       maxrealvalues = 8;
       maxrealused = 22;
+      { if the loop contains calls: only few registers keep their values then }
+      maxrealcallvalues = 6;
+      maxrealcallused = 10;
 {$else}
       maxrealvalues = 0;
       maxrealused = 0;
+      maxrealcallvalues = 0;
+      maxrealcallused = 0;
 {$endif}
       { more different variables are not worth the time }
       maxvars = 60;
@@ -114,6 +119,7 @@ unit optloopinv;
         realregs: array[0..maxrealused] of pointer;
         realregcount: longint;
         possible: boolean;
+        hascall: boolean;
         procedure init;
         function findvar(n: tnode): longint;
         function findconst(n: tnode): longint;
@@ -243,6 +249,7 @@ unit optloopinv;
         regcount:=0;
         realregcount:=0;
         possible:=true;
+        hascall:=false;
       end;
 
 
@@ -438,8 +445,14 @@ unit optloopinv;
         opsize: asizeint;
       begin
         case n.nodetype of
+          calln:
+            { then only floating point constants can be moved }
+{$ifdef aarch64}
+            hascall:=true;
+{$else}
+            possible:=false;
+{$endif}
           asmn,
-          calln,
           tryexceptn,
           tryfinallyn,
           raisen,
@@ -560,9 +573,33 @@ unit optloopinv;
           v.temp:=ctempcreatenode.create(def,def.size,tt_persistent,true);
         end;
 
+      function isimmediate(const v: tvalueinfo): boolean;
+        begin
+{$ifdef aarch64}
+          result:=IsFloatImmediate(tfloatdef(v.def).floattype,v.realvalue);
+{$else}
+          result:=false;
+{$endif}
+        end;
+
       begin
         count:=0;
         realcount:=0;
+        if hascall then
+          begin
+            { constants that can be part of an instruction are not worth it }
+            for i:=0 to valuecount-1 do
+              if values[i].isreal and
+                 not isimmediate(values[i]) and
+                 (realcount<maxrealcallvalues) and
+                 (realcount+realregcount<maxrealcallused) then
+                begin
+                  inc(realcount);
+                  values[i].temp:=ctempcreatenode.create(values[i].def,values[i].def.size,tt_persistent,true);
+                end;
+            result:=realcount>0;
+            exit;
+          end;
         { addresses are more important than constants }
         for i:=0 to valuecount-1 do
           if assigned(values[i].sym) and
