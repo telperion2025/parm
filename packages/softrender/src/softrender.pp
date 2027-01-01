@@ -822,7 +822,7 @@ end;
   Depths are never negative, and then the bits of
   floating point numbers have the same order as the numbers. }
 function DepthChunk(Depth : PLongInt;out W : TSingleChunk;out Mask : TIntChunk;Z,DZ,ZMin : Single;
-  Count,Padded : Integer) : LongInt;
+  Count,Padded : Integer) : LongInt;inline;
 const
   One : Single = 1;
 var
@@ -851,7 +851,7 @@ end;
 
 { Positions in the texture. Only the part after the point counts, because
   textures are repeated }
-procedure TextureChunk(out D : TIntChunk;const W : TSingleChunk;A,DA,Size : Single;Padded : Integer);
+procedure TextureChunk(out D : TIntChunk;const W : TSingleChunk;A,DA,Size : Single;Padded : Integer);inline;
 var
   I : LongInt;
   Magic : Single;
@@ -865,7 +865,7 @@ end;
 
 { The light is in the lowest 9 bits, 0..256. It is in this range at the corners, so
   it is for all pixels of the triangle; the others are not stored. }
-procedure LightChunk(out D : TIntChunk;const W : TSingleChunk;A,DA : Single;Padded : Integer);
+procedure LightChunk(out D : TIntChunk;const W : TSingleChunk;A,DA : Single;Padded : Integer);inline;
 var
   I : LongInt;
   Magic : Single;
@@ -878,7 +878,7 @@ end;
 
 
 { replaces the visible pixels }
-procedure StoreChunk(Dest : PLongInt;const Color,Mask : TIntChunk;Count : Integer);
+procedure StoreChunk(Dest : PLongInt;const Color,Mask : TIntChunk;Count : Integer);inline;
 var
   I : LongInt;
 begin
@@ -887,7 +887,7 @@ begin
 end;
 
 
-procedure PlainChunk(Dest : PLongInt;const C : TColorChunk;Count,Padded : Integer);
+procedure PlainChunk(Dest : PLongInt;const C : TColorChunk;Count,Padded : Integer);inline;
 var
   I : LongInt;
   P : TIntChunk;
@@ -1484,7 +1484,7 @@ var
   C : TColorChunk;
   Row,Value : array[TAttribute] of Double;
   At : TAttribute;
-  X,Y,XEnd,Count,Padded,Level,LevelShift,W0,H0,Shift : Integer;
+  X,Y,XEnd,Count,Padded,Half,Level,LevelShift,W0,H0,Shift : Integer;
   YC,XLong,XShort,Left,Right : Double;
   Z,U,V,UX,VX,UY,VY,Rho : Double;
   PixelRow : PLongWord;
@@ -1540,9 +1540,10 @@ begin
                 if Assigned(T.Texture) then
                   begin
                     { how many texels is the next pixel away, in the middle of the chunk? }
-                    Z:=W[Count div 2];
-                    U:=(Value[atU]+T.G[atU].DX*(Count div 2))*Z;
-                    V:=(Value[atV]+T.G[atV].DX*(Count div 2))*Z;
+                    Half:=Count shr 1;
+                    Z:=W[Half];
+                    U:=(Value[atU]+T.G[atU].DX*Half)*Z;
+                    V:=(Value[atV]+T.G[atV].DX*Half)*Z;
                     W0:=T.Texture.FWidth;
                     H0:=T.Texture.FHeight;
                     UX:=(T.G[atU].DX-U*T.G[atZ].DX)*Z*W0;
