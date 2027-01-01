@@ -178,7 +178,7 @@ begin
       end;
   ClockStart:=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
   Box:=TSoftMesh.CreateBox(1,1,1);
-  Renderer:=TMetalRenderer.CreateWindow('PARM and Metal: '+IntToStr(Number)+' boxes',1280,720);
+  Renderer:=TMetalRenderer.CreateWindow('PARMA and Metal: '+IntToStr(Number)+' boxes',1280,720);
   Renderer.Samples:=4;
   Renderer.VSync:=Last=0;
   Share:=(Number+Threads-1) div Threads;

@@ -24,7 +24,7 @@ begin
     P.Dependencies.Add('cocoaint');
     P.Dependencies.Add('softrender');
 
-    P.Author := 'the PARM developers';
+    P.Author := 'the PARMA developers';
     P.License := 'LGPL with modification, ';
     P.HomepageURL := 'www.freepascal.org';
     P.Email := '';
