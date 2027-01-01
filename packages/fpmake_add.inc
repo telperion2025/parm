@@ -154,6 +154,7 @@
   add_rtl_objpas(ADirectory+IncludeTrailingPathDelimiter('rtl-objpas'));
   add_rtl_unicode(ADirectory+IncludeTrailingPathDelimiter('rtl-unicode'));
   add_sdl(ADirectory+IncludeTrailingPathDelimiter('sdl'));
+  add_softrender(ADirectory+IncludeTrailingPathDelimiter('softrender'));
   add_sqlite(ADirectory+IncludeTrailingPathDelimiter('sqlite'));
   add_svgalib(ADirectory+IncludeTrailingPathDelimiter('svgalib'));
   add_symbolic(ADirectory+IncludeTrailingPathDelimiter('symbolic'));
