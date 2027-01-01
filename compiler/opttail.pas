@@ -248,6 +248,39 @@ unit opttail;
               end;
           end;
 
+        { Every call makes its own copy of an open array that is passed by value.
+          It can only be left out if the array is (a part of) the copy that this
+          call made for the same parameter, because that isn't used afterwards }
+        function needs_array_copy(call: tcallnode): boolean;
+          var
+            para: tcallparanode;
+            hp: tnode;
+          begin
+            result:=true;
+            para:=tcallparanode(call.left);
+            while assigned(para) do
+              begin
+                if (para.parasym.varspez=vs_value) and
+                   (is_open_array(para.parasym.vardef) or
+                    is_array_of_const(para.parasym.vardef)) then
+                  begin
+                    hp:=para.left;
+                    { the type of a slice is the one of its elements }
+                    while ((hp.nodetype=vecn) and
+                           (tvecnode(hp).left.resultdef.typ=arraydef) and
+                           not is_dynamic_array(tvecnode(hp).left.resultdef)) or
+                          ((hp.nodetype=typeconvn) and
+                           (ttypeconvnode(hp).convtype in [tc_equal,tc_elem_2_openarray])) do
+                      hp:=tunarynode(hp).left;
+                    if (hp.nodetype<>loadn) or
+                       (tloadnode(hp).symtableentry<>para.parasym) then
+                      exit;
+                  end;
+                para:=tcallparanode(para.right);
+              end;
+            result:=false;
+          end;
+
         function is_optimizable_recursivecall(n : tnode) : boolean;
           begin
             result:=
@@ -255,6 +288,7 @@ unit opttail;
               (tcallnode(n).procdefinition=p) and
               (not assigned(tcallnode(n).methodpointer)) and
               (not has_copyback_paras(tcallnode(n))) and
+              (not needs_array_copy(tcallnode(n))) and
               { the cleanup is skipped by the jump, so it may only release
                 temps, but not e.g. the copy of a value parameter made by
                 the caller }
@@ -441,7 +475,10 @@ unit opttail;
                           end;
                         useaddr:=(paranode.parasym.varspez in [vs_var,vs_constref]) or
                           ((paranode.parasym.varspez=vs_const) and
-                          paramanager.push_addr_param(paranode.parasym.varspez,paranode.parasym.vardef,p.proccalloption));
+                          paramanager.push_addr_param(paranode.parasym.varspez,paranode.parasym.vardef,p.proccalloption)) or
+                          { see needs_array_copy }
+                          ((paranode.parasym.varspez=vs_value) and
+                          is_open_array(paranode.parasym.vardef));
                         if useaddr then
                           begin
                             tempnode:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
@@ -561,10 +598,7 @@ unit opttail;
                  and slow down things anyways so a tail recursion call
                  makes no sense
                }
-               is_managed_type(vardef) or
-               { every call makes its own copy of these }
-               ((varspez=vs_value) and
-                (is_open_array(vardef) or is_array_of_const(vardef))) then
+               is_managed_type(vardef) then
               begin
 {$ifdef debug_opttail}
         writeln('====================================================================================');
