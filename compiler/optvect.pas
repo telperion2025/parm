@@ -806,11 +806,30 @@ unit optvect;
       end;
 
 
+    { the variable behind one that is declared with absolute }
+    function withoutabsolute(n : tnode) : tnode;
+      begin
+        while (n.nodetype=typeconvn) and (nf_absolute in n.flags) do
+          n:=ttypeconvnode(n).left;
+        result:=n;
+      end;
+
+
+    type
+      tstoragekind = (sk_unknown,
+        { variables of the procedure and temps }
+        sk_local,
+        sk_static,
+        { a parameter, or what it refers to }
+        sk_para);
+
     { the variable node denotes, or a part of which it denotes, if no pointer has to be followed to get there }
-    function directsym(n : tnode) : tsym;
+    function directvar(n : tnode;out kind : tstoragekind) : pointer;
       begin
         result:=nil;
+        kind:=sk_unknown;
         repeat
+          n:=withoutabsolute(n);
           case n.nodetype of
             vecn:
               begin
@@ -824,12 +843,54 @@ unit optvect;
                 if n.resultdef.typ<>recorddef then
                   exit;
               end;
+            temprefn:
+              begin
+                if ti_reference in ttemprefnode(n).tempflags then
+                  exit;
+                kind:=sk_local;
+                exit(ttemprefnode(n).tempinfo);
+              end;
             loadn:
               begin
-                if (tloadnode(n).left=nil) and
-                   (tloadnode(n).symtableentry.typ in [localvarsym,staticvarsym]) and
-                   (tabstractvarsym(tloadnode(n).symtableentry).varoptions*[vo_is_external,vo_is_weak_external,vo_is_thread_var,vo_is_funcret]=[]) then
-                  result:=tloadnode(n).symtableentry;
+                if (tloadnode(n).left<>nil) or
+                   not(tloadnode(n).symtableentry.typ in [localvarsym,staticvarsym,paravarsym]) or
+                   (tabstractvarsym(tloadnode(n).symtableentry).varoptions*[vo_is_external,vo_is_weak_external,vo_is_thread_var,vo_is_funcret]<>[]) then
+                  exit;
+                case tloadnode(n).symtableentry.typ of
+                  localvarsym:
+                    kind:=sk_local;
+                  staticvarsym:
+                    kind:=sk_static;
+                  else
+                    kind:=sk_para;
+                end;
+                exit(tloadnode(n).symtableentry);
+              end;
+            else
+              exit;
+          end;
+        until false;
+      end;
+
+
+    { the innermost field of a record n is a part of, or nil }
+    function fieldof(n : tnode) : tsubscriptnode;
+      begin
+        result:=nil;
+        repeat
+          n:=withoutabsolute(n);
+          case n.nodetype of
+            vecn:
+              begin
+                n:=tvecnode(n).left;
+                if (n.resultdef.typ<>arraydef) or is_special_array(n.resultdef) then
+                  exit;
+              end;
+            subscriptn:
+              begin
+                if (tsubscriptnode(n).left.resultdef.typ=recorddef) and
+                   not is_packed_record_or_object(tsubscriptnode(n).left.resultdef) then
+                  result:=tsubscriptnode(n);
                 exit;
               end;
             else
@@ -839,14 +900,43 @@ unit optvect;
       end;
 
 
-    { n1 and n2 are parts of different variables }
+    { n1 and n2 are parts of fields of the same record that don't overlap }
+    function distinctfields(n1,n2 : tnode) : boolean;
+      var
+        f1,f2 : tsubscriptnode;
+      begin
+        result:=false;
+        f1:=fieldof(n1);
+        { the fields can be on different levels }
+        while assigned(f1) do
+          begin
+            f2:=fieldof(n2);
+            while assigned(f2) do
+              begin
+                if (f1.vs<>f2.vs) and
+                   sameexpr(withoutabsolute(f1.left),withoutabsolute(f2.left)) then
+                  exit((f1.vs.fieldoffset+f1.vs.getsize<=f2.vs.fieldoffset) or
+                    (f2.vs.fieldoffset+f2.vs.getsize<=f1.vs.fieldoffset));
+                f2:=fieldof(f2.left);
+              end;
+            f1:=fieldof(f1.left);
+          end;
+      end;
+
+
+    { n1 and n2 are parts of different variables or of different fields of a record }
     function distinctvars(n1,n2 : tnode) : boolean;
       var
-        s1,s2 : tsym;
+        v1,v2 : pointer;
+        k1,k2 : tstoragekind;
       begin
-        s1:=directsym(n1);
-        s2:=directsym(n2);
-        result:=assigned(s1) and assigned(s2) and (s1<>s2);
+        v1:=directvar(n1,k1);
+        v2:=directvar(n2,k2);
+        { a parameter can refer to a global variable or to the same variable as another
+          parameter, but not to a variable of this call of the procedure }
+        result:=assigned(v1) and assigned(v2) and (v1<>v2) and
+          ((k1=sk_local) or (k2=sk_local) or (k1=sk_static) and (k2=sk_static)) or
+          distinctfields(n1,n2);
       end;
 
 
@@ -2356,9 +2446,12 @@ unit optvect;
           if arrays[i].stored then
             begin
               for j:=0 to high(arrays) do
-                if (j<i) or (j>i) and not arrays[j].stored then
+                if ((j<i) or (j>i) and not arrays[j].stored) and
+                   not distinctvars(arrays[i].ref,arrays[j].ref) then
                   inc(cnt);
-              inc(cnt,length(memreads));
+              for j:=0 to high(memreads) do
+                if not distinctvars(arrays[i].ref,memreads[j]) then
+                  inc(cnt);
             end;
         for i:=0 to high(scalars) do
           if not isprivatevar(scalars[i].node) then

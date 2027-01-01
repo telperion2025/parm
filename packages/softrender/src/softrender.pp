@@ -198,6 +198,7 @@ type
     procedure AddTriangle(const P0,P1,P2 : TCorner;FrontSign : Integer;Texture : TSoftTexture);
     procedure RenderBands;
     procedure RenderBand(Nr : Integer);
+    class function ValueAt(constref G : TGradient;X,Y : Double) : Double;static;inline;
     procedure DrawTriangle(const T : TTriangle;Top,Bottom : Integer);
   public
     constructor Create(AWidth,AHeight : Integer);
@@ -865,15 +866,19 @@ end;
 
 { The light is in the lowest 9 bits, 0..256. It is in this range at the corners, so
   it is for all pixels of the triangle; the others are not stored. }
-procedure LightChunk(out D : TIntChunk;const W : TSingleChunk;A,DA : Single;Padded : Integer);inline;
+procedure LightChunk(out D1,D2 : TIntChunk;const W : TSingleChunk;A1,DA1,A2,DA2 : Single;Padded : Integer);inline;
 var
   I : LongInt;
   Magic : Single;
-  F : TSingleChunk absolute D;
+  F1 : TSingleChunk absolute D1;
+  F2 : TSingleChunk absolute D2;
 begin
   Magic:=MagicSingle;
   for I:=0 to Padded-1 do
-    F[I]:=(A+DA*I)*W[I]+Magic;
+    begin
+      F1[I]:=(A1+DA1*I)*W[I]+Magic;
+      F2[I]:=(A2+DA2*I)*W[I]+Magic;
+    end;
 end;
 
 
@@ -1185,17 +1190,20 @@ var
   procedure GetCorner(Nr : Integer;out P : TCorner);
   var
     Z : Double;
+    R : TSoftRenderer;
   begin
-    P.X:=FSX[Nr];
-    P.Y:=FSY[Nr];
-    Z:=FIW[Nr];
+    { quicker than through the frame of the other procedure every time }
+    R:=Self;
+    P.X:=R.FSX[Nr];
+    P.Y:=R.FSY[Nr];
+    Z:=R.FIW[Nr];
     P.A[atZ]:=Z;
     P.A[atU]:=MU[Nr]*Z;
     P.A[atV]:=MV[Nr]*Z;
-    P.A[atR]:=FR[Nr]*Z;
-    P.A[atG]:=FG[Nr]*Z;
-    P.A[atB]:=FB[Nr]*Z;
-    P.A[atS]:=FS[Nr]*Z;
+    P.A[atR]:=R.FR[Nr]*Z;
+    P.A[atG]:=R.FG[Nr]*Z;
+    P.A[atB]:=R.FB[Nr]*Z;
+    P.A[atS]:=R.FS[Nr]*Z;
   end;
 
   { cuts off the part behind the near plane }
@@ -1319,9 +1327,10 @@ end;
 
 procedure TSoftRenderer.AddTriangle(const P0,P1,P2 : TCorner;FrontSign : Integer;Texture : TSoftTexture);
 var
-  Area,F,X10,X20,Y10,Y20,D1,D2,MinX,MaxX : Double;
+  Area,F,X10,X20,Y10,Y20,C,D1,D2,DX,DY,XM,YM,MinX,MaxX : Double;
   Top,Middle,Bottom,H : ^TCorner;
   T : PTriangle;
+  G : ^TGradient;
   At : TAttribute;
   First,Last,I : Integer;
 begin
@@ -1391,13 +1400,20 @@ begin
     T^.SlopeBottom:=(T^.X2-T^.X1)/(T^.Y2-T^.Y1);
   T^.LongLeft:=(T^.X1-T^.X0)*(T^.Y2-T^.Y0)>(T^.X2-T^.X0)*(T^.Y1-T^.Y0);
   F:=1/Area;
+  XM:=P0.X-0.5;
+  YM:=P0.Y-0.5;
+  G:=@T^.G[Low(TAttribute)];
   for At:=Low(TAttribute) to High(TAttribute) do
     begin
-      D1:=(P1.A[At]-P0.A[At])*F;
-      D2:=(P2.A[At]-P0.A[At])*F;
-      T^.G[At].DX:=D1*Y20-D2*Y10;
-      T^.G[At].DY:=D2*X10-D1*X20;
-      T^.G[At].C:=P0.A[At]-T^.G[At].DX*(P0.X-0.5)-T^.G[At].DY*(P0.Y-0.5);
+      C:=P0.A[At];
+      D1:=(P1.A[At]-C)*F;
+      D2:=(P2.A[At]-C)*F;
+      DX:=D1*Y20-D2*Y10;
+      DY:=D2*X10-D1*X20;
+      G^.DX:=DX;
+      G^.DY:=DY;
+      G^.C:=C-DX*XM-DY*YM;
+      Inc(G);
     end;
   D1:=P0.A[atZ];
   if P1.A[atZ]<D1 then
@@ -1478,15 +1494,20 @@ begin
 end;
 
 
+{ an attribute in the middle of a pixel }
+class function TSoftRenderer.ValueAt(constref G : TGradient;X,Y : Double) : Double;
+begin
+  Result:=G.C+G.DY*Y+G.DX*X;
+end;
+
+
 procedure TSoftRenderer.DrawTriangle(const T : TTriangle;Top,Bottom : Integer);
 var
   W : TSingleChunk;
   C : TColorChunk;
-  Row,Value : array[TAttribute] of Double;
-  At : TAttribute;
   X,Y,XEnd,Count,Padded,Half,Level,LevelShift,W0,H0,Shift : Integer;
   YC,XLong,XShort,Left,Right : Double;
-  Z,U,V,UX,VX,UY,VY,Rho : Double;
+  Z,U,V,UX,VX,UY,VY,Rho,ZValue,UValue,VValue : Double;
   PixelRow : PLongWord;
   DepthRow : PSingle;
 begin
@@ -1520,8 +1541,6 @@ begin
       XEnd:=FirstPixel(Right,FWidth);
       if X<XEnd then
         begin
-          for At:=Low(TAttribute) to High(TAttribute) do
-            Row[At]:=T.G[At].C+T.G[At].DY*Y;
           PixelRow:=@FPixels[Y*FWidth];
           DepthRow:=@FDepth[Y*FWidth];
           repeat
@@ -1529,21 +1548,20 @@ begin
             if Count>ChunkSize then
               Count:=ChunkSize;
             Padded:=(Count+7) and not 7;
-            if DepthChunk(PLongInt(DepthRow+X),W,C.Mask,Row[atZ]+T.G[atZ].DX*X,T.G[atZ].DX,T.ZMin,Count,Padded)<>0 then
+            if DepthChunk(PLongInt(DepthRow+X),W,C.Mask,ValueAt(T.G[atZ],X,Y),T.G[atZ].DX,T.ZMin,Count,Padded)<>0 then
               begin
-                for At:=Low(TAttribute) to High(TAttribute) do
-                  Value[At]:=Row[At]+T.G[At].DX*X;
-                LightChunk(C.R,W,Value[atR],T.G[atR].DX,Padded);
-                LightChunk(C.G,W,Value[atG],T.G[atG].DX,Padded);
-                LightChunk(C.B,W,Value[atB],T.G[atB].DX,Padded);
-                LightChunk(C.S,W,Value[atS],T.G[atS].DX,Padded);
+                LightChunk(C.R,C.G,W,ValueAt(T.G[atR],X,Y),T.G[atR].DX,ValueAt(T.G[atG],X,Y),T.G[atG].DX,Padded);
+                LightChunk(C.B,C.S,W,ValueAt(T.G[atB],X,Y),T.G[atB].DX,ValueAt(T.G[atS],X,Y),T.G[atS].DX,Padded);
                 if Assigned(T.Texture) then
                   begin
                     { how many texels is the next pixel away, in the middle of the chunk? }
                     Half:=Count shr 1;
                     Z:=W[Half];
-                    U:=(Value[atU]+T.G[atU].DX*Half)*Z;
-                    V:=(Value[atV]+T.G[atV].DX*Half)*Z;
+                    ZValue:=ValueAt(T.G[atZ],X,Y);
+                    UValue:=ValueAt(T.G[atU],X,Y);
+                    VValue:=ValueAt(T.G[atV],X,Y);
+                    U:=(UValue+T.G[atU].DX*Half)*Z;
+                    V:=(VValue+T.G[atV].DX*Half)*Z;
                     W0:=T.Texture.FWidth;
                     H0:=T.Texture.FHeight;
                     UX:=(T.G[atU].DX-U*T.G[atZ].DX)*Z*W0;
@@ -1566,9 +1584,9 @@ begin
                     if H0=0 then
                       H0:=1;
                     { the middle of the first texel is at half a texel }
-                    TextureChunk(C.U,W,Value[atU]-Value[atZ]*0.5/W0,T.G[atU].DX-T.G[atZ].DX*0.5/W0,
+                    TextureChunk(C.U,W,UValue-ZValue*0.5/W0,T.G[atU].DX-T.G[atZ].DX*0.5/W0,
                       W0*FractionOne,Padded);
-                    TextureChunk(C.V,W,Value[atV]-Value[atZ]*0.5/H0,T.G[atV].DX-T.G[atZ].DX*0.5/H0,
+                    TextureChunk(C.V,W,VValue-ZValue*0.5/H0,T.G[atV].DX-T.G[atZ].DX*0.5/H0,
                       H0*FractionOne,Padded);
                     LevelShift:=Shift-Level;
                     if LevelShift<0 then

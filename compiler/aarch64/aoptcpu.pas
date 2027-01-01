@@ -1355,7 +1355,8 @@ Implementation
 
   function TCpuAsmOptimizer.OptPass2B(var p: tai): Boolean;
     var
-      hp1: tai;
+      hp1, hp2: tai;
+      reg, zr: TRegister;
       LabelSym: TAsmLabel;
       CSELTracking: PCSELTracking;
     begin
@@ -1394,6 +1395,44 @@ Implementation
             end;
         end;
 
+
+      { Check for:
+            b.cond @lbl
+            movn   reg,#0
+          @Lbl:
+
+        Change to:
+            csinv  reg,reg,xzr,cond
+      }
+      if (taicpu(p).condition <> C_None) and
+        IsJumpToLabel(taicpu(p)) and
+        GetNextInstruction(p, hp1) and
+        MatchInstruction(hp1, A_MOVN, []) and
+        (taicpu(hp1).ops = 2) and
+        MatchOperand(taicpu(hp1).oper[1]^, 0) and
+        (getregtype(taicpu(hp1).oper[0]^.reg) = R_INTREGISTER) and
+        GetNextInstruction(hp1, hp2) then
+        begin
+          LabelSym := TAsmLabel(JumpTargetOp(taicpu(p))^.ref^.symbol);
+          if FindLabel(LabelSym, hp2) then
+            begin
+              DebugMsg(SPeepholeOptimization + 'BMovnLabel2Csinv', p);
+              reg := taicpu(hp1).oper[0]^.reg;
+              if getsubreg(reg) = R_SUBD then
+                zr := NR_WZR
+              else
+                zr := NR_XZR;
+              AllocRegBetween(reg, p, hp1, UsedRegs);
+              hp2 := taicpu.op_reg_reg_reg_cond(A_CSINV, reg, reg, zr, taicpu(p).condition);
+              taicpu(hp2).fileinfo := taicpu(p).fileinfo;
+              InsertLLItem(p, hp1, hp2);
+              LabelSym.decrefs;
+              RemoveInstruction(hp1);
+              RemoveCurrentP(p, hp2);
+              Result := True;
+              Exit;
+            end;
+        end;
 
       if (taicpu(p).condition <> C_None) and
         IsJumpToLabel(taicpu(p)) and
