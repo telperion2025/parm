@@ -2741,8 +2741,12 @@ implementation
                 addstatement(statements,current_addr);
                 right:=caddrnode.create(cloadnode.create(current_addr.labsym,current_addr.labsym.owner));
 
-                { raise address off by one so we are for sure inside the action area for the raise }
+                { raise address off by one so we are for sure inside the action area for the raise.
+                  The line information also needs this: it looks up every address minus one,
+                  because the others are return addresses, and would give the line before }
+{$if not(defined(cpu64bitaddr) or defined(cpu32bitaddr))}
                 if tf_use_psabieh in target_info.flags then
+{$endif}
                   right:=caddnode.create_internal(addn,right,cordconstnode.create(1,sizesinttype,false));
               end;
 

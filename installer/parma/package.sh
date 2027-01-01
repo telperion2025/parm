@@ -1,6 +1,8 @@
 #!/bin/bash
 # Builds PARMA and packs it for the kind of computer it runs on: a Mac with
-# Apple silicon, or Linux on ARM64 or x86-64.
+# Apple silicon, or Linux on ARM64 or x86-64. The package holds two compilers,
+# each with its own compiled units: the one with PARMA's own code generator,
+# and the one that compiles through LLVM, which "parma -Vllvm" starts.
 #
 # usage: package.sh BOOTSTRAP_COMPILER WORK [COMMIT]
 #   BOOTSTRAP_COMPILER  ppca64 or ppcx64 of Free Pascal 3.2.2
@@ -9,7 +11,7 @@
 #           Not used in an unpacked source package, which is built as it is.
 #   JOBS    packages to build at the same time, 4 if left out
 set -eo pipefail
-[ $# -ge 2 ] || { sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$here/../.." && pwd -P)
 boot=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
@@ -29,9 +31,9 @@ if [ "$(uname)" = Darwin ]; then
 else
   target=$cpu-linux
 fi
-src=$work/src; log=$work/log; stage=$work/stage; clean=$work/source
+src=$work/src; srcllvm=$work/src-llvm; log=$work/log; stage=$work/stage; clean=$work/source
 case $work/ in "$repo"/*) echo "WORK has to be outside the source" >&2; exit 1;; esac
-rm -rf "$src" "$log" "$stage" "$clean"; mkdir -p "$log" "$stage" "$clean"
+rm -rf "$src" "$srcllvm" "$log" "$stage" "$clean"; mkdir -p "$log" "$stage" "$clean"
 
 step() { # NAME command...
   local name=$1; shift; echo "$(date +%H:%M:%S) $name"
@@ -59,7 +61,7 @@ mkdir -p "$work/probe/bin" "$work/probe/etc"
 sed '/^if \[ -f "\$HOME/,$d' "$files/parma-setup" > "$work/probe/bin/parma-setup"
 sh "$work/probe/bin/parma-setup"
 llvm=$(grep '^-Clv' "$work/probe/etc/parma-local.cfg")
-sys=$(grep -v '^#\|^-Clv' "$work/probe/etc/parma-local.cfg" | tr '\n' ' ')
+sys=$(grep '^-[FX]' "$work/probe/etc/parma-local.cfg" | tr '\n' ' ')
 
 # Free Pascal 3.2.2 can't assemble the vector instructions in the run-time
 # library for ARM64. So there it first builds this version's compiler with its
@@ -78,9 +80,9 @@ if [ $cpu = aarch64 ]; then
   boot=$work/first/$ppc
 fi
 
-step compiler make -C "$src/compiler" cycle LLVM=1 FPC="$boot" OPT="-O2 $sys" OPTNEW="$llvm"
+step compiler make -C "$src/compiler" cycle FPC="$boot" OPT="-O2 $sys"
 new=$src/compiler/$ppc
-opt="-O2 $llvm $sys"
+opt="-O2 $sys"
 step rtl make -C "$src/rtl" clean all FPC="$new" OPT="$opt"
 step packages make -C "$src/packages" all FPC="$new" OPT="$opt" FPMAKEOPT="-T $jobs"
 step tools make -C "$src/compiler/utils" all FPC="$new" OPT="$opt"
@@ -88,14 +90,26 @@ step utils make -C "$src/utils" all FPC="$new" OPT="$opt" FPMAKEOPT="-T $jobs"
 # the run-time library writes its package description with this
 fpcmake=$(ls "$src"/utils/fpcm/bin/*/fpcmake)
 
-root=$stage/$name; base=$work/installed; rm -rf "$base"
+cp -Rp "$clean" "$srcllvm"
+step llvm-compiler make -C "$srcllvm/compiler" cycle LLVM=1 FPC="$new" OPT="-O2 $sys" OPTNEW="$llvm"
+newllvm=$srcllvm/compiler/$ppc
+optllvm="-O2 $llvm $sys"
+step llvm-rtl make -C "$srcllvm/rtl" clean all FPC="$newllvm" OPT="$optllvm"
+step llvm-packages make -C "$srcllvm/packages" all FPC="$newllvm" OPT="$optllvm" FPMAKEOPT="-T $jobs"
+
+root=$stage/$name; base=$work/installed; basellvm=$work/installed-llvm; rm -rf "$base" "$basellvm"
 for d in rtl packages compiler/utils utils; do
   step "install-$(echo $d | tr / -)" make -C "$src/$d" install FPC="$new" OPT="$opt" \
     FPCMAKE="$fpcmake" INSTALL_PREFIX="$base"
 done
+for d in rtl packages; do
+  step "install-llvm-$d" make -C "$srcllvm/$d" install FPC="$newllvm" OPT="$optllvm" \
+    FPCMAKE="$fpcmake" INSTALL_PREFIX="$basellvm"
+done
 fpc=$("$new" -iV)
 mkdir -p "$root/bin" "$root/etc" "$root/lib/fpc/$fpc" "$root/src" "$root/doc"
 cp "$new" "$root/bin/"
+cp "$newllvm" "$root/bin/$ppc-llvm"
 # fppkg and fpcmkcfg are left out: they are set up for Free Pascal itself
 for t in fpc fpcres fpcreslipo ppudump ppumove ppufiles ppdep ptop h2pas instantfpc fpcmake delp rstconv data2inc; do
   [ ! -f "$base/bin/$t" ] || cp "$base/bin/$t" "$root/bin/"
@@ -107,6 +121,7 @@ ln -s parma-setup "$root/bin/parm-setup"
 ln -s parma.json "$root/parm.json"
 cp "$files/parma-setup" "$root/bin/"
 cp -R "$base/lib/fpc/$fpc/units" "$root/lib/fpc/$fpc/"
+cp -R "$basellvm/lib/fpc/$fpc/units" "$root/lib/fpc/$fpc/units-llvm"
 cp "$files/fpc.cfg" "$files/parma-user.cfg" "$root/etc/"
 cp "$work/probe/etc/parma-local.cfg" "$root/etc/"
 cp -Rp "$clean/rtl" "$clean/packages" "$root/src/"
