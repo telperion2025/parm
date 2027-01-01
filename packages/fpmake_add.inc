@@ -113,6 +113,7 @@
   add_lua(ADirectory+IncludeTrailingPathDelimiter('lua'));
   add_mad(ADirectory+IncludeTrailingPathDelimiter('mad'));
   add_mariadb(ADirectory+IncludeTrailingPathDelimiter('mariadb'));
+  add_metal(ADirectory+IncludeTrailingPathDelimiter('metal'));
   add_modplug(ADirectory+IncludeTrailingPathDelimiter('modplug'));
   add_morphunits(ADirectory+IncludeTrailingPathDelimiter('morphunits'));
   add_mysql(ADirectory+IncludeTrailingPathDelimiter('mysql'));

@@ -644,6 +644,12 @@ begin
 {$include mariadb/fpmake.pp}
 end;
 
+procedure add_metal(const ADirectory: string);
+begin
+  with Installer do
+{$include metal/fpmake.pp}
+end;
+
 procedure add_modplug(const ADirectory: string);
 begin
   with Installer do
