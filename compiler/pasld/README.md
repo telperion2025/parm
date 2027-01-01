@@ -18,7 +18,7 @@ units or `SysUtils`, so that it can go back there as it is.
 
 It is for 64-bit Intel and 64-bit ARM, and either can link for the other.
 
-## In PARM
+## In PARMA
 
 `compiler/ownlink.pas`, which is the compiler's and under its licence, gives
 `linkelf` the options that GNU's linker would have got, and `linkmac` those of
@@ -31,7 +31,7 @@ Apple's. No other program is started. This linker is used
 
 Programs that use the C library still need its files (`crt1.o`, `libc.so`
 and so on, on Debian the package `libc6-dev`). Programs that do not, need
-nothing: PARM writes the object files for Intel and ARM itself too. Only `-Xg`
+nothing: PARMA writes the object files for Intel and ARM itself too. Only `-Xg`
 (debug information in a file of its own) calls GNU's `objcopy`.
 
 ## By itself
@@ -64,11 +64,11 @@ What it cannot:
   larger.
 - go round the faults of the Cortex-A53 (Raspberry Pi 3).
   `--fix-cortex-a53-843419` is accepted, because gcc always gives it, and
-  does nothing. PARM does not ask GNU's linker for it either.
+  does nothing. PARMA does not ask GNU's linker for it either.
 
 On ARM it is tested with an emulator only, not yet with a real processor.
 Static Pascal programs with the C library (`-Xt`) do not link for ARM, with
-GNU's linker neither: PARM leaves out what defines `_dl_relocate_static_pie`.
+GNU's linker neither: PARMA leaves out what defines `_dl_relocate_static_pie`.
 
 ## For macOS
 
@@ -86,11 +86,11 @@ GNU's linker neither: PARM leaves out what defines `_dl_relocate_static_pie`.
 
 Where the names in the libraries of macOS come from:
 
-1. from the SDK, if `-syslibroot` (in PARM `-XR`) says where it is
+1. from the SDK, if `-syslibroot` (in PARMA `-XR`) says where it is
 2. on a Mac without the developer tools from macOS itself
 3. elsewhere without an SDK from nowhere: the usual libraries and all
    frameworks are known by their names, and whether something is in them turns
-   out when the program starts. PARM gives a hint then.
+   out when the program starts. PARMA gives a hint then.
 
 What it cannot, and says so: LTO, `-r`, `-static`, `-alias`, iOS, more than 128
 MB of code for ARM. It writes the older tables for dyld (`LC_DYLD_INFO`) and

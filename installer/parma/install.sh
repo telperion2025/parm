@@ -1,11 +1,12 @@
 #!/bin/sh
-# Installs PARM from the unpacked package that this file is in. Run it in
+# Installs PARMA from the unpacked package that this file is in. Run it in
 # Terminal: sh install.sh [--prefix FOLDER] [--path]
-#   --prefix  where to install, ~/.parm if left out
-#   --path    also add PARM to the PATH, in ~/.zprofile (~/.profile on Linux)
+#   --prefix  where to install, ~/.parma if left out
+#   --path    also add PARMA to the PATH, in ~/.zprofile (~/.profile on Linux)
 set -e
 here=$(cd "$(dirname "$0")" && pwd -P)
-prefix=$HOME/.parm
+prefix=$HOME/.parma
+former=$HOME/.parm
 path=
 fail() { echo "install.sh: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -18,9 +19,9 @@ while [ $# -gt 0 ]; do
 done
 case $prefix in /*) ;; *) prefix=$PWD/$prefix;; esac
 prefix=${prefix%/}
-[ -f "$here/parm.json" ] || fail "run this from the unpacked PARM package"
+[ -f "$here/parma.json" ] || fail "run this from the unpacked PARMA package"
 
-target=$(sed -n 's/.*"target": *"\([^"]*\)".*/\1/p' "$here/parm.json")
+target=$(sed -n 's/.*"target": *"\([^"]*\)".*/\1/p' "$here/parma.json")
 case $(uname -s)-$(uname -m) in
   Darwin-arm64) this=aarch64-darwin;;
   # a Terminal that runs under Rosetta says x86_64
@@ -32,31 +33,44 @@ case $(uname -s)-$(uname -m) in
 esac
 [ "$this" = "$target" ] || fail "this package is for $target, but this computer is $this"
 
-# replace only an earlier PARM, never another folder
-if [ -e "$prefix" ] && [ ! -f "$prefix/parm.json" ] && [ -n "$(ls -A "$prefix")" ]; then
-  fail "$prefix already exists and isn't PARM. Choose another folder with --prefix"
+# PARMA was called PARM up to version 0.9.1
+installed() { [ -f "$1/parma.json" ] || [ -f "$1/parm.json" ]; }
+# replace only an earlier PARMA, never another folder
+if [ -e "$prefix" ] && ! installed "$prefix" && [ -n "$(ls -A "$prefix")" ]; then
+  fail "$prefix already exists and isn't PARMA. Choose another folder with --prefix"
 fi
 [ "$here" != "$prefix" ] || fail "this is already the installed copy"
+# an installed PARM moves to the new folder. Its old folder becomes a link, so
+# that a PATH and other programs that name it still work.
+if [ "$prefix" != "$HOME/.parma" ] || [ -L "$former" ] || ! installed "$former"; then former=; fi
 new=$prefix.new.$$
 old=$prefix.old.$$
 trap 'rm -rf "$new"' EXIT
 mkdir -p "$(dirname "$prefix")"
 cp -R "$here" "$new"
-[ ! -f "$prefix/etc/parm-user.cfg" ] || cp "$prefix/etc/parm-user.cfg" "$new/etc/parm-user.cfg"
+for cfg in "$prefix/etc/parma-user.cfg" "$prefix/etc/parm-user.cfg" ${former:+"$former/etc/parm-user.cfg"}; do
+  if [ -f "$cfg" ]; then cp "$cfg" "$new/etc/parma-user.cfg"; break; fi
+done
 # macOS marks downloaded files and would refuse to start each of the programs,
 # because they aren't signed with an Apple certificate
 [ "$(uname)" != Darwin ] || xattr -dr com.apple.quarantine "$new" 2>/dev/null || true
-"$new/bin/parm-setup" >/dev/null
+"$new/bin/parma-setup" >/dev/null
 [ ! -e "$prefix" ] || mv "$prefix" "$old"
 mv "$new" "$prefix"
 rm -rf "$old"
-"$prefix/bin/parm-setup"
+if [ -n "$former" ]; then
+  mv "$former" "$old"
+  ln -s .parma "$former"
+  rm -rf "$old"
+  echo "Moved $former to $prefix, and left a link in its place"
+fi
+"$prefix/bin/parma-setup"
 
 if [ -n "$path" ]; then
   if [ "$(uname)" = Darwin ]; then profile=$HOME/.zprofile; else profile=$HOME/.profile; fi
   line="export PATH=\"$prefix/bin:\$PATH\""
-  grep -qxF "$line" "$profile" 2>/dev/null || printf '\n# PARM\n%s\n' "$line" >> "$profile"
+  grep -qxF "$line" "$profile" 2>/dev/null || printf '\n# PARMA\n%s\n' "$line" >> "$profile"
   echo "Added to the PATH in $profile. Open a new Terminal window to use it."
 else
-  echo "To type just \"parm\", run this again with --path, or add $prefix/bin to your PATH."
+  echo "To type just \"parma\", run this again with --path, or add $prefix/bin to your PATH."
 fi

@@ -21,7 +21,7 @@ begin
     P.Dependencies.Add('rtl-extra');
     P.Dependencies.Add('fcl-image');
 
-    P.Author := 'the PARM developers';
+    P.Author := 'the PARMA developers';
     P.License := 'LGPL with modification, ';
     P.HomepageURL := 'www.freepascal.org';
     P.Email := '';

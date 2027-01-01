@@ -13,7 +13,7 @@ units, so that it can go back there as it is.
 | `asmarm.pas` | the operands of 64-bit ARM in such a text |
 | `as.pas` | the program, `as [-f elf\|macho] [-o file.o] file.s` |
 
-PARM uses only the first two, for ARM. `compiler/aarch64/agcpumacho.pas` and
+PARMA uses only the first two, for ARM. `compiler/aarch64/agcpumacho.pas` and
 `agcpuelf.pas`, which are the compiler's and under its licence, give them the
 instructions directly, without writing and reading a text in between. When the
 code is not made by LLVM this is the usual way:
