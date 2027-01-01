@@ -1,6 +1,6 @@
 {
     This file is part of the Free Component Library.
-    Copyright (c) 2027 by the PARM developers
+    Copyright (c) 2027 by the PARMA developers
 
     A 3D renderer that draws with the processor only.
 
@@ -23,6 +23,9 @@
     R.DrawMesh(Mesh,RotationY(0.5),Material);
     R.EndFrame;                        // R.Pixels is the finished picture
 
+  TRenderer3D is what programs need to draw, whatever draws it: besides this unit
+  there are renderers for graphics chips with the same methods.
+
   Conventions: right handed coordinates, the camera looks along -Z, angles are
   in radians, a matrix is multiplied with a column vector (matrix unit), and the
   front of a triangle is the side from which its corners run anticlockwise.
@@ -40,6 +43,7 @@ unit softrender;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
+{$modeswitch advancedrecords}
 {$inline on}
 {$pointermath on}
 {$R-}{$Q-}
@@ -70,6 +74,8 @@ type
   private
     FWidth,FHeight,FLevels : Integer;
     FData : array of TPixelArray;
+    FVersion : QWord;
+    function GetLevelPixels(Level : Integer) : PLongWord;
     function GetPixel(X,Y : Integer) : LongWord;
     function GetScanLine(Y : Integer) : PLongWord;
     procedure SetPixel(X,Y : Integer;AValue : LongWord);
@@ -81,6 +87,11 @@ type
     property Height : Integer read FHeight;
     property Pixels[X,Y : Integer] : LongWord read GetPixel write SetPixel;default;
     property ScanLine[Y : Integer] : PLongWord read GetScanLine;
+    { 0 is the texture itself, every other level has half the size of the one before, but at least 1 }
+    property LevelCount : Integer read FLevels;
+    property LevelPixels[Level : Integer] : PLongWord read GetLevelPixels;
+    { Changes with every Update; no other texture or mesh ever has the same one }
+    property Version : QWord read FVersion;
   end;
 
   TSoftMesh = class
@@ -88,6 +99,10 @@ type
     FVertexCount,FIndexCount : Integer;
     FX,FY,FZ,FNX,FNY,FNZ,FU,FV : TSingleArray;
     FIndices : array of LongInt;
+    { 0: changed since it was asked for }
+    FVersion : QWord;
+    function GetVersion : QWord;
+    function GetIndices : PLongInt;
     function GetTriangleCount : Integer;
     { Triangles between (AColumns+1)*(ARows+1) corners added before, starting with First }
     procedure AddGrid(First,AColumns,ARows : Integer);
@@ -115,6 +130,12 @@ type
     property U : TSingleArray read FU;
     property V : TSingleArray read FV;
     function Index(Nr : Integer) : Integer;
+    { Three for each triangle }
+    property Indices : PLongInt read GetIndices;
+    { X,Y,Z,NX,NY,NZ,U,V of one corner after the other }
+    procedure CopyVertices(Dest : PSingle);
+    { Changes with the mesh; no other mesh or texture ever has the same one }
+    property Version : QWord read GetVersion;
   end;
 
   TSoftMaterial = record
@@ -128,7 +149,70 @@ type
     TwoSided : Boolean;
   end;
 
-  TSoftRenderer = class
+  { One of many copies of a mesh, in the form that graphics chips read }
+  PRenderInstance = ^TRenderInstance;
+  TRenderInstance = packed record
+    { column after column: the matrix unit has it row after row, see SetModel }
+    Model : array[0..15] of Single;
+    Red,Green,Blue,Specular : Single;
+    procedure SetModel(const AModel : Tmatrix4_single);inline;
+  end;
+
+  { What all renderers have in common. Create draws into memory, CreateWindow into a window }
+  TRenderer3D = class
+  private
+    FInstances : array of Pointer;
+    FView : Tmatrix4_single;
+    FFieldOfView,FNearPlane,FAmbient : Single;
+    FLight : Tvector3_single;
+    procedure SetFieldOfView(AValue : Single);
+    procedure SetNearPlane(AValue : Single);
+    procedure SetLight(const AValue : Tvector3_single);
+  protected
+    FWidth,FHeight : Integer;
+    FInFrame : Boolean;
+    { For BeginFrame: gives back what the AllocInstances of this class returned }
+    procedure FreeInstances;
+    procedure NeedFrame;
+    function GetPixels : PLongWord;virtual;abstract;
+  public
+    constructor Create(AWidth,AHeight : Integer);virtual;
+    { Not every renderer can do this }
+    constructor CreateWindow(const Title : String;AWidth,AHeight : Integer);virtual;
+    destructor Destroy;override;
+    procedure BeginFrame(Background : LongWord);virtual;abstract;
+    { The mesh can be changed or freed afterwards, the texture only after EndFrame }
+    procedure DrawMesh(Mesh : TSoftMesh;const Model : Tmatrix4_single;const Material : TSoftMaterial);virtual;abstract;
+    { Memory for DrawInstances, to be used until EndFrame. It has to be written, not read:
+      it can be memory of the graphics chip. Several threads can fill it together. }
+    function AllocInstances(Count : Integer) : PRenderInstance;virtual;
+    { Draws the mesh Count times. Instances comes from AllocInstances, and must not be
+      changed between this and EndFrame. Either all or none of the matrices mirror the mesh. }
+    procedure DrawInstances(Mesh : TSoftMesh;Instances : PRenderInstance;Count : Integer;
+      Texture : TSoftTexture = nil;TwoSided : Boolean = False);virtual;
+    { Shows the picture if there is a window }
+    procedure EndFrame;virtual;abstract;
+    { To be called regularly if there is a window. False: it was closed }
+    function HandleEvents : Boolean;virtual;
+    { The size can change in HandleEvents }
+    property Width : Integer read FWidth;
+    property Height : Integer read FHeight;
+    { The finished picture, after EndFrame. Can be slow with a graphics chip, and impossible with a window }
+    property Pixels : PLongWord read GetPixels;
+    { From the world to the camera, see LookAt }
+    property View : Tmatrix4_single read FView write FView;
+    { Vertical, in radians }
+    property FieldOfView : Single read FFieldOfView write SetFieldOfView;
+    { Everything closer to the camera than this is cut off }
+    property NearPlane : Single read FNearPlane write SetNearPlane;
+    { Direction towards the light, in the world }
+    property Light : Tvector3_single read FLight write SetLight;
+    { Light on the sides that are turned away, 0..1 }
+    property Ambient : Single read FAmbient write FAmbient;
+  end;
+  TRenderer3DClass = class of TRenderer3D;
+
+  TSoftRenderer = class(TRenderer3D)
   private type
     { value at the middle of the top left pixel and change per pixel }
     TGradient = record
@@ -173,14 +257,9 @@ type
       destructor Destroy;override;
     end;
   private
-    FWidth,FHeight : Integer;
     FPixels : TPixelArray;
     FDepth : TSingleArray;
     FBackground : LongWord;
-    FInFrame : Boolean;
-    FView : Tmatrix4_single;
-    FFieldOfView,FNearPlane,FAmbient : Single;
-    FLight : Tvector3_single;
     FTriangles : array of TTriangle;
     FTriangleCount : Integer;
     FBands : array of TBand;
@@ -188,38 +267,22 @@ type
     FWorkers : array of TWorker;
     { transformed corners }
     FVX,FVY,FVW,FNX,FNY,FNZ,FSX,FSY,FIW,FR,FG,FB,FS,FT1,FT2 : TSingleArray;
-    function GetPixels : PLongWord;
     function GetThreads : Integer;
     procedure SetThreads(AValue : Integer);
-    procedure SetFieldOfView(AValue : Single);
-    procedure SetNearPlane(AValue : Single);
-    procedure SetLight(const AValue : Tvector3_single);
     procedure NeedVertices(Count : Integer);
     procedure AddTriangle(const P0,P1,P2 : TCorner;FrontSign : Integer;Texture : TSoftTexture);
     procedure RenderBands;
     procedure RenderBand(Nr : Integer);
     class function ValueAt(constref G : TGradient;X,Y : Double) : Double;static;inline;
     procedure DrawTriangle(const T : TTriangle;Top,Bottom : Integer);
+  protected
+    function GetPixels : PLongWord;override;
   public
-    constructor Create(AWidth,AHeight : Integer);
+    constructor Create(AWidth,AHeight : Integer);override;
     destructor Destroy;override;
-    procedure BeginFrame(Background : LongWord);
-    { The mesh can be changed or freed afterwards, the texture only after EndFrame }
-    procedure DrawMesh(Mesh : TSoftMesh;const Model : Tmatrix4_single;const Material : TSoftMaterial);
-    procedure EndFrame;
-    property Width : Integer read FWidth;
-    property Height : Integer read FHeight;
-    property Pixels : PLongWord read GetPixels;
-    { From the world to the camera, see LookAt }
-    property View : Tmatrix4_single read FView write FView;
-    { Vertical, in radians }
-    property FieldOfView : Single read FFieldOfView write SetFieldOfView;
-    { Everything closer to the camera than this is cut off }
-    property NearPlane : Single read FNearPlane write SetNearPlane;
-    { Direction towards the light, in the world }
-    property Light : Tvector3_single read FLight write SetLight;
-    { Light on the sides that are turned away, 0..1 }
-    property Ambient : Single read FAmbient write FAmbient;
+    procedure BeginFrame(Background : LongWord);override;
+    procedure DrawMesh(Mesh : TSoftMesh;const Model : Tmatrix4_single;const Material : TSoftMaterial);override;
+    procedure EndFrame;override;
     { Number of threads that draw, including the one that calls EndFrame }
     property Threads : Integer read GetThreads write SetThreads;
     { Triangles that were drawn in the last frame, without invisible ones }
@@ -349,6 +412,19 @@ end;
   TSoftTexture
   ---------------------------------------------------------------------}
 
+var
+  LastVersion : {$ifdef cpu64}Int64{$else}LongInt{$endif} = 0;
+
+function NewVersion : QWord;
+begin
+  {$ifdef cpu64}
+  Result:=InterlockedIncrement64(LastVersion);
+  {$else}
+  Result:=LongWord(InterlockedIncrement(LastVersion));
+  {$endif}
+end;
+
+
 constructor TSoftTexture.Create(AWidth,AHeight : Integer);
 var
   I : Integer;
@@ -372,6 +448,15 @@ begin
       if AHeight>1 then
         AHeight:=AHeight div 2;
     end;
+  FVersion:=NewVersion;
+end;
+
+
+function TSoftTexture.GetLevelPixels(Level : Integer) : PLongWord;
+begin
+  if (Level<0) or (Level>=FLevels) then
+    raise ESoftRender.CreateFmt('The texture has no level %d',[Level]);
+  Result:=@FData[Level][0];
 end;
 
 
@@ -426,6 +511,7 @@ begin
       W:=W shr SX;
       H:=H shr SY;
     end;
+  FVersion:=NewVersion;
 end;
 
 { ---------------------------------------------------------------------
@@ -435,6 +521,39 @@ end;
 function TSoftMesh.GetTriangleCount : Integer;
 begin
   Result:=FIndexCount div 3;
+end;
+
+
+function TSoftMesh.GetIndices : PLongInt;
+begin
+  Result:=PLongInt(FIndices);
+end;
+
+
+function TSoftMesh.GetVersion : QWord;
+begin
+  if FVersion=0 then
+    FVersion:=NewVersion;
+  Result:=FVersion;
+end;
+
+
+procedure TSoftMesh.CopyVertices(Dest : PSingle);
+var
+  I : Integer;
+begin
+  for I:=0 to FVertexCount-1 do
+    begin
+      Dest[0]:=FX[I];
+      Dest[1]:=FY[I];
+      Dest[2]:=FZ[I];
+      Dest[3]:=FNX[I];
+      Dest[4]:=FNY[I];
+      Dest[5]:=FNZ[I];
+      Dest[6]:=FU[I];
+      Dest[7]:=FV[I];
+      Inc(Dest,8);
+    end;
 end;
 
 
@@ -472,6 +591,7 @@ begin
   FU[Result]:=U;
   FV[Result]:=V;
   Inc(FVertexCount);
+  FVersion:=0;
 end;
 
 
@@ -485,6 +605,7 @@ begin
   FIndices[FIndexCount+1]:=B;
   FIndices[FIndexCount+2]:=C;
   Inc(FIndexCount,3);
+  FVersion:=0;
 end;
 
 
@@ -506,6 +627,7 @@ procedure TSoftMesh.Clear;
 begin
   FVertexCount:=0;
   FIndexCount:=0;
+  FVersion:=0;
 end;
 
 
@@ -515,6 +637,7 @@ var
   A,B,N : Tvector3_single;
   L : Single;
 begin
+  FVersion:=0;
   for I:=0 to FVertexCount-1 do
     begin
       FNX[I]:=0;
@@ -1019,24 +1142,141 @@ begin
 end;
 
 { ---------------------------------------------------------------------
-  TSoftRenderer
+  TRenderer3D
   ---------------------------------------------------------------------}
 
-constructor TSoftRenderer.Create(AWidth,AHeight : Integer);
+procedure TRenderInstance.SetModel(const AModel : Tmatrix4_single);
+var
+  I : Integer;
+begin
+  for I:=0 to 3 do
+    begin
+      Model[I*4]:=AModel.data[0,I];
+      Model[I*4+1]:=AModel.data[1,I];
+      Model[I*4+2]:=AModel.data[2,I];
+      Model[I*4+3]:=AModel.data[3,I];
+    end;
+end;
+
+
+constructor TRenderer3D.Create(AWidth,AHeight : Integer);
 begin
   inherited Create;
   if (AWidth<1) or (AHeight<1) or (AWidth>32768) or (AHeight>32768) then
     raise ESoftRender.CreateFmt('A picture of %dx%d pixels is not possible',[AWidth,AHeight]);
   FWidth:=AWidth;
   FHeight:=AHeight;
-  SetLength(FPixels,AWidth*AHeight);
-  SetLength(FDepth,AWidth*AHeight);
-  SetLength(FBands,(AHeight+BandHeight-1) div BandHeight);
   FView.init_identity;
   FFieldOfView:=Pi/3;
   FNearPlane:=0.1;
   FAmbient:=0.25;
   Light:=Vec3(0.4,0.8,0.45);
+end;
+
+
+constructor TRenderer3D.CreateWindow(const Title : String;AWidth,AHeight : Integer);
+begin
+  raise ESoftRender.Create(ClassName+' cannot open a window');
+end;
+
+
+destructor TRenderer3D.Destroy;
+begin
+  FreeInstances;
+  inherited Destroy;
+end;
+
+
+procedure TRenderer3D.SetFieldOfView(AValue : Single);
+begin
+  if (AValue<=0) or (AValue>=Pi) then
+    raise ESoftRender.Create('The field of view must be between 0 and Pi');
+  FFieldOfView:=AValue;
+end;
+
+
+procedure TRenderer3D.SetNearPlane(AValue : Single);
+begin
+  if AValue<=0 then
+    raise ESoftRender.Create('The distance of the near plane must be positive');
+  FNearPlane:=AValue;
+end;
+
+
+procedure TRenderer3D.SetLight(const AValue : Tvector3_single);
+begin
+  FLight:=Normalized(AValue);
+end;
+
+
+procedure TRenderer3D.NeedFrame;
+begin
+  if not FInFrame then
+    raise ESoftRender.Create('BeginFrame is missing');
+end;
+
+
+procedure TRenderer3D.FreeInstances;
+var
+  I : Integer;
+begin
+  for I:=0 to High(FInstances) do
+    FreeMem(FInstances[I]);
+  FInstances:=nil;
+end;
+
+
+function TRenderer3D.AllocInstances(Count : Integer) : PRenderInstance;
+begin
+  NeedFrame;
+  if Count<0 then
+    raise ESoftRender.CreateFmt('%d instances are not possible',[Count]);
+  SetLength(FInstances,Length(FInstances)+1);
+  FInstances[High(FInstances)]:=nil;
+  GetMem(Result,SizeInt(Count)*SizeOf(TRenderInstance));
+  FInstances[High(FInstances)]:=Result;
+end;
+
+
+procedure TRenderer3D.DrawInstances(Mesh : TSoftMesh;Instances : PRenderInstance;Count : Integer;
+  Texture : TSoftTexture;TwoSided : Boolean);
+var
+  I,J,K : Integer;
+  Matrix4 : Tmatrix4_single;
+  M : TSoftMaterial;
+begin
+  M.Texture:=Texture;
+  M.TwoSided:=TwoSided;
+  for I:=0 to Count-1 do
+    with Instances[I] do
+      begin
+        for J:=0 to 3 do
+          for K:=0 to 3 do
+            Matrix4.data[J,K]:=Model[K*4+J];
+        M.Red:=Red;
+        M.Green:=Green;
+        M.Blue:=Blue;
+        M.Specular:=Specular;
+        DrawMesh(Mesh,Matrix4,M);
+      end;
+end;
+
+
+function TRenderer3D.HandleEvents : Boolean;
+begin
+  Result:=True;
+end;
+
+{ ---------------------------------------------------------------------
+  TSoftRenderer
+  ---------------------------------------------------------------------}
+
+constructor TSoftRenderer.Create(AWidth,AHeight : Integer);
+begin
+  inherited Create(AWidth,AHeight);
+  SetLength(FPixels,AWidth*AHeight);
+  SetLength(FDepth,AWidth*AHeight);
+  SetLength(FBands,(AHeight+BandHeight-1) div BandHeight);
 end;
 
 
@@ -1084,28 +1324,6 @@ begin
 end;
 
 
-procedure TSoftRenderer.SetFieldOfView(AValue : Single);
-begin
-  if (AValue<=0) or (AValue>=Pi) then
-    raise ESoftRender.Create('The field of view must be between 0 and Pi');
-  FFieldOfView:=AValue;
-end;
-
-
-procedure TSoftRenderer.SetNearPlane(AValue : Single);
-begin
-  if AValue<=0 then
-    raise ESoftRender.Create('The distance of the near plane must be positive');
-  FNearPlane:=AValue;
-end;
-
-
-procedure TSoftRenderer.SetLight(const AValue : Tvector3_single);
-begin
-  FLight:=Normalized(AValue);
-end;
-
-
 procedure TSoftRenderer.NeedVertices(Count : Integer);
 begin
   if Count<=Length(FVX) then
@@ -1134,6 +1352,7 @@ var
 begin
   if FInFrame then
     raise ESoftRender.Create('EndFrame is missing');
+  FreeInstances;
   FInFrame:=True;
   FBackground:=Background;
   FTriangleCount:=0;
@@ -1262,8 +1481,7 @@ var
   end;
 
 begin
-  if not FInFrame then
-    raise ESoftRender.Create('BeginFrame is missing');
+  NeedFrame;
   Count:=Mesh.FVertexCount;
   if (Count=0) or (Mesh.FIndexCount=0) then
     exit;
@@ -1439,8 +1657,7 @@ var
   I : Integer;
   Error : String;
 begin
-  if not FInFrame then
-    raise ESoftRender.Create('BeginFrame is missing');
+  NeedFrame;
   FNextBand:=0;
   for I:=0 to High(FWorkers) do
     begin

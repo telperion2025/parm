@@ -1,7 +1,7 @@
 {
     Loops that search for an item
 
-    Copyright (c) 2027 by the PARM developers
+    Copyright (c) 2027 by the PARMA developers
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by

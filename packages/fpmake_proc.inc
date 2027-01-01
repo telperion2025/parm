@@ -644,6 +644,12 @@ begin
 {$include mariadb/fpmake.pp}
 end;
 
+procedure add_metal(const ADirectory: string);
+begin
+  with Installer do
+{$include metal/fpmake.pp}
+end;
+
 procedure add_modplug(const ADirectory: string);
 begin
   with Installer do
@@ -958,6 +964,12 @@ procedure add_vcl_compat(const ADirectory: string);
 begin
   with Installer do
 {$include vcl-compat/fpmake.pp}
+end;
+
+procedure add_vulkan(const ADirectory: string);
+begin
+  with Installer do
+{$include vulkan/fpmake.pp}
 end;
 
 procedure add_wasm_job(const ADirectory: string);

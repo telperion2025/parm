@@ -1,7 +1,7 @@
 {
     Floating point calculations that give the same result in every iteration
 
-    Copyright (c) 2026 by the PARM developers
+    Copyright (c) 2026 by the PARMA developers
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
