@@ -943,7 +943,19 @@ unit optdfa;
 
                   if assigned(varsym.owner) and SymbolCandidateForWarningOrHint(varsym) then
                     begin
-                      if (vo_is_funcret in varsym.varoptions) and not(WarnedForLocation(n.fileinfo)) then
+                      { same messages as if the variable itself were passed, see callparan }
+                      if loadnf_argument_copy in tloadnode(n).loadnodeflags then
+                        begin
+                          if WarnedForLocation(n.fileinfo) then
+                            exit;
+                          if loadnf_only_uninitialized_hint in tloadnode(n).loadnodeflags then
+                            UninitializedVariableMessage(n.fileinfo,false,
+                              tloadnode(n).symtable.symtabletype=localsymtable,
+                              is_managed_type(varsym.vardef),varsym.realname);
+                          AddFilepos(n.fileinfo);
+                          result:=fen_norecurse_true;
+                        end
+                      else if (vo_is_funcret in varsym.varoptions) and not(WarnedForLocation(n.fileinfo)) then
                         begin
                           if is_managed_type(varsym.vardef) then
                             MessagePos(n.fileinfo,sym_w_managed_function_result_uninitialized)

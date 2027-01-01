@@ -84,8 +84,6 @@ interface
           function  funcret_can_be_reused:boolean;
           procedure maybe_create_funcret_node;
           procedure bind_parasym;
-          procedure add_init_statement(n:tnode);
-          procedure add_done_statement(n:tnode);
           procedure convert_carg_array_of_const;
           function heuristics_favors_inlining:boolean;
           procedure register_created_object_types;
@@ -104,6 +102,10 @@ interface
           procedure gen_syscall_para(para: tcallparanode); virtual;
           procedure objc_convert_to_message_send;virtual;
 
+       public
+          { adds statements that are executed before or after the call }
+          procedure add_init_statement(n:tnode);
+          procedure add_done_statement(n:tnode);
        public
           { inlining support }
           inlinelevel             : PtrUInt;

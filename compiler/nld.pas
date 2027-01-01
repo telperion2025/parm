@@ -47,7 +47,10 @@ interface
            Be really careful when using this flag! }
          loadnf_isinternal_ignoreconst,
 
-         loadnf_only_uninitialized_hint
+         loadnf_only_uninitialized_hint,
+         { the variable is copied to a temp that is passed as var or out argument instead,
+           see optregvar. For var arguments, loadnf_only_uninitialized_hint is set as well }
+         loadnf_argument_copy
         );
 
        tloadnode = class(tunarynode)

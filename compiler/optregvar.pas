@@ -27,7 +27,15 @@
 
     hash:=PUInt32(@key)^;
 
-  This unit replaces the latter by type conversions, and then looks at all
+  If a variable is only passed to routines that are known not to keep the address,
+  like
+
+    sincos(x,s,c);
+
+  these calls get the address of a temp, and the variable is copied before and
+  after the call.
+
+  This unit replaces the accesses as another type by type conversions, and then looks at all
   accesses to each such variable. If none of them needs an address, the variable
   may be kept in a register.
 
@@ -74,9 +82,17 @@ unit optregvar;
         { number of accesses, and how many of them do not need an address }
         total,
         harmless: longint;
+        { parameters that could get the address of a temp instead }
+        arguments: TFPList;
         newregable: tvarregable;
         oldregable: tvarregable;
         oldaddrtaken: boolean;
+      end;
+
+      pargument = ^targument;
+      targument = record
+        call: tcallnode;
+        para: tcallparanode;
       end;
 
       tregvarfinder = object
@@ -88,6 +104,8 @@ unit optregvar;
         constructor init;
         destructor done;
         function find(n: tnode): pvarinfo;
+        procedure findargument(call: tcallnode; para: tcallparanode);
+        procedure usetemps(info: pvarinfo);
         procedure harmless(n: tnode; convert: boolean);
         procedure checknode(n: tnode);
       end;
@@ -192,6 +210,20 @@ unit optregvar;
 
     { ************************ tregvarfinder ************************ }
 
+    procedure disposeinfo(info: pvarinfo);
+      var
+        i: longint;
+      begin
+        if assigned(info^.arguments) then
+          begin
+            for i:=0 to info^.arguments.count-1 do
+              dispose(pargument(info^.arguments[i]));
+            info^.arguments.free;
+          end;
+        dispose(info);
+      end;
+
+
     constructor tregvarfinder.init;
       begin
         vars:=TFPList.create;
@@ -206,7 +238,7 @@ unit optregvar;
         i: longint;
       begin
         for i:=0 to vars.count-1 do
-          dispose(pvarinfo(vars[i]));
+          disposeinfo(pvarinfo(vars[i]));
         vars.free;
         vars:=nil;
       end;
@@ -232,7 +264,6 @@ unit optregvar;
               sym:=tabstractnormalvarsym(tloadnode(n).symtableentry);
               { already in a register, or not a variable of this routine }
               if not(sym.varregable in [vr_none,vr_addr]) or
-                 not sym.addr_taken or
                  sym.different_scope or
                  ((sym.owner<>current_procinfo.procdef.localst) and
                   (sym.owner<>current_procinfo.procdef.parast)) or
@@ -315,6 +346,118 @@ unit optregvar;
       end;
 
 
+    type
+      pvariablecounter = ^tvariablecounter;
+      tvariablecounter = record
+        sym: tsym;
+        count: longint;
+      end;
+
+    function countvariable(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        result:=fen_false;
+        if (n.nodetype=loadn) and (tloadnode(n).symtableentry=pvariablecounter(arg)^.sym) then
+          inc(pvariablecounter(arg)^.count);
+      end;
+
+
+    { can para get the address of a copy? }
+    procedure tregvarfinder.findargument(call: tcallnode; para: tcallparanode);
+      var
+        pd: tprocdef;
+        info: pvarinfo;
+        counter: tvariablecounter;
+        arg: pargument;
+        n: tnode;
+      begin
+        if not assigned(para.parasym) or
+           (cpf_varargs_para in para.callparaflags) or
+           not(para.parasym.varspez in [vs_var,vs_out,vs_constref]) or
+           (para.parasym.varoptions*[vo_is_hidden_para,vo_is_self,vo_is_funcret]<>[]) or
+           assigned(para.fparainit) or
+           assigned(para.fparacopyback) or
+           (para.left.nodetype<>loadn) or
+           assigned(tloadnode(para.left).left) or
+           (registerkind(para.parasym.vardef)=vr_none) or
+           (para.parasym.vardef.size<>para.left.resultdef.size) or
+           (call.procdefinition.typ<>procdef) then
+          exit;
+        pd:=tprocdef(call.procdefinition);
+        { the body has to be known, and must not store the address }
+        if not pd.is_implemented or
+           para.parasym.addr_taken or
+           para.parasym.different_scope or
+           (pd.procoptions*[po_external,po_assembler,po_virtualmethod,po_abstractmethod,po_overridingmethod,
+              po_inline,po_dispid,po_noreturn,po_objc,po_syscall]<>[]) then
+          exit;
+        info:=find(para.left);
+        if not assigned(info) or not assigned(info^.sym) then
+          exit;
+        { the routine must not get the variable in another way as well }
+        counter.sym:=info^.sym;
+        counter.count:=0;
+        n:=call;
+        foreachnodestatic(n,@countvariable,@counter);
+        if counter.count<>1 then
+          exit;
+        new(arg);
+        arg^.call:=call;
+        arg^.para:=para;
+        if not assigned(info^.arguments) then
+          info^.arguments:=TFPList.create;
+        info^.arguments.add(arg);
+      end;
+
+
+    { use temps for the arguments }
+    procedure tregvarfinder.usetemps(info: pvarinfo);
+      var
+        temp: ttempcreatenode;
+        oldfilepos: tfileposinfo;
+        source: tnode;
+        i: longint;
+
+      function variable: tnode;
+        begin
+          result:=cloadnode.create(info^.sym,info^.sym.owner);
+        end;
+
+      procedure add(n: tnode; after: boolean; call: tcallnode);
+        begin
+          do_firstpass(n);
+          if after then
+            call.add_done_statement(n)
+          else
+            call.add_init_statement(n);
+        end;
+
+      begin
+        oldfilepos:=current_filepos;
+        for i:=0 to info^.arguments.count-1 do
+          with pargument(info^.arguments[i])^ do
+            begin
+              current_filepos:=para.left.fileinfo;
+              temp:=ctempcreatenode.create(info^.sym.vardef,info^.sym.vardef.size,tt_persistent,false);
+              add(temp,false,call);
+              { also for out parameters, in case that the routine doesn't set it }
+              source:=variable;
+              if para.parasym.varspez<>vs_constref then
+                include(tloadnode(source).loadnodeflags,loadnf_argument_copy);
+              if para.parasym.varspez=vs_var then
+                include(tloadnode(source).loadnodeflags,loadnf_only_uninitialized_hint);
+              add(cassignmentnode.create_internal(ctemprefnode.create(temp),source),false,call);
+              if para.parasym.varspez<>vs_constref then
+                add(cassignmentnode.create_internal(variable,ctemprefnode.create(temp)),true,call);
+              add(ctempdeletenode.create(temp),true,call);
+              para.left.free;
+              para.left:=ctemprefnode.create(temp);
+              do_firstpass(para.left);
+            end;
+        current_filepos:=oldfilepos;
+        info^.total:=info^.harmless;
+      end;
+
+
     procedure tregvarfinder.checknode(n: tnode);
       var
         info: pvarinfo;
@@ -390,7 +533,9 @@ unit optregvar;
                      not assigned(para.fparacopyback) and
                      not paramanager.push_addr_param(para.parasym.varspez,para.parasym.vardef,
                        tcallnode(n).procdefinition.proccalloption) then
-                    harmless(para.left,true);
+                    harmless(para.left,true)
+                  else if not clearmarks then
+                    findargument(tcallnode(n),para);
                   para:=tcallparanode(para.right);
                 end;
             end;
@@ -502,6 +647,15 @@ unit optregvar;
           end;
         if finder.possible then
           begin
+            for i:=0 to finder.vars.count-1 do
+              begin
+                info:=pvarinfo(finder.vars[i]);
+                { worthwhile if it is used more often than it is copied }
+                if assigned(info^.arguments) and
+                   (info^.total=info^.harmless+info^.arguments.count) and
+                   (info^.harmless>2*info^.arguments.count) then
+                  finder.usetemps(info);
+              end;
             finder.clearmarks:=true;
             foreachnodestatic(pm_postprocess,n,@countaccess,@finder);
             changed:=false;
@@ -553,7 +707,7 @@ unit optregvar;
             info:=pvarinfo(restore[i]);
             info^.sym.varregable:=info^.oldregable;
             info^.sym.addr_taken:=info^.oldaddrtaken;
-            dispose(info);
+            disposeinfo(info);
           end;
         restore.free;
         restore:=nil;
