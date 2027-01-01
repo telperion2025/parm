@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optassoc,
+       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optinvexpr,optassoc,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -1370,7 +1370,10 @@ implementation
 
 {$ifndef llvm}
        if cs_opt_scalarreplace in current_settings.optimizerswitches then
-         RedoDFA:=MoveOutOfLoops(code) or RedoDFA;
+         begin
+           RedoDFA:=MoveCalculationsOutOfLoops(code) or RedoDFA;
+           RedoDFA:=MoveOutOfLoops(code) or RedoDFA;
+         end;
 {$endif llvm}
 
 {$ifdef aarch64}
