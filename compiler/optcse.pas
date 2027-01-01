@@ -944,6 +944,10 @@ unit optcse;
             into memory for each use; make_not_regable marks such a constant,
             inlining copies the mark }
           and not(nf_address_taken in n.flags)
+{$ifdef aarch64}
+          { clearing a register costs nothing, and comparing with 0 does not need one }
+          and ((trealconstnode(n).value_real<>0.0) or tdoublerec(double(trealconstnode(n).value_real)).sign)
+{$endif aarch64}
           ) or
           CSEOnReference(n) then
           begin

@@ -78,8 +78,8 @@ interface
             location_reset(location,LOC_MMREGISTER,def_cgsize(resultdef));
             location.register:=cg.getmmregister(current_asmdata.CurrAsmList,location.size);
             hreg:=newreg(R_MMREGISTER,getsupreg(location.register),R_SUBMM16B);
-            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_EOR,
-              hreg,hreg,hreg));
+            { this does not depend on any register, and many cpus don't even execute it }
+            current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_MOVI,hreg,0));
           end
         else
           Inherited pass_generate_code;
