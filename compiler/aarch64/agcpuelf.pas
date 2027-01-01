@@ -1,5 +1,5 @@
 {
-    Copyright (c) 2026 telperion2025
+    Copyright (c) 2026 Andrew Christison
 
     This unit turns the assembler lists for AArch64 into ELF object files for Linux
     itself, without an external assembler

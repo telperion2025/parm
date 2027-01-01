@@ -11,7 +11,7 @@
   Everything that a library or an archive offers goes to one table. Who
   comes first in it, counts.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit maclibs;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

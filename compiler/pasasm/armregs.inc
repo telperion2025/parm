@@ -1,7 +1,7 @@
 { armregs.inc - the names of the system registers of 64-bit ARM, sorted, each
   with the 16 bits that say so in mrs and msr: op0, op1, CRn, CRm and op2.
 
-  Part of armcode.pas. Copyright (c) 2026 telperion2025. MIT licence (see
+  Part of armcode.pas. Copyright (c) 2026 Andrew Christison. MIT licence (see
   LICENSE). }
 const
   SYSTEMREGISTERS: array[0..1210] of record name: string[21]; code: Word; end = (

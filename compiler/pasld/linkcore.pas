@@ -9,7 +9,7 @@
   Sections that nothing leads to from the entry can be left out. Of an
   archive those files are taken that have something which is still missing.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit linkcore;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

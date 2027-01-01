@@ -20,7 +20,7 @@
   code that is not made for that uses a variable of a library, the variable
   moves to the program (a copy relocation), and the library uses it there.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit linkelf;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

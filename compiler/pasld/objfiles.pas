@@ -7,7 +7,7 @@
   too long for the head stands before the file, as in BSD; those of GNU's
   ar, in a file of their own, are understood, too.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit objfiles;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

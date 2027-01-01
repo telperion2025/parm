@@ -10,7 +10,7 @@
   is an ELF program, as GRUB wants it; for ARM just what is to be in memory
   there, as the Raspberry Pi's firmware does.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit linkgio;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}

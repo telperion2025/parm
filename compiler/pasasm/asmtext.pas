@@ -5,7 +5,7 @@
   It takes the GNU assembler's notation, and for macOS Apple's, which has
   other directives and names for sections. The text is read once.
 
-  Copyright (c) 2026 telperion2025. MIT licence (see LICENSE). }
+  Copyright (c) 2026 Andrew Christison. MIT licence (see LICENSE). }
 unit asmtext;
 
 {$mode objfpc}{$H+}{$R-}{$Q-}
