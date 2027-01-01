@@ -1,3 +1,4 @@
+{ %target=darwin }
 { Tests of the Metal renderer: it has to draw the same as the software renderer.
   Prints nothing and returns 0 if all is right }
 program tmetalrender;
@@ -6,7 +7,8 @@ program tmetalrender;
 {$pointermath on}
 
 uses
-  cthreads, SysUtils, matrix, softrender, metalrender, softscene;
+  cthreads, SysUtils, matrix, softrender, metalrender,
+  softscene in '../../softrender/examples/softscene.pp';
 
 const
   Width = 203;
