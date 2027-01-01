@@ -63,6 +63,7 @@ Interface
         function OptPass1Mov(var p: tai): boolean;
         function OptPass1MOVZ(var p: tai): boolean;
         function OptPass1FMov(var p: tai): Boolean;
+        function OptPass1MOVI(var p: tai): Boolean;
         function OptPass1B(var p: tai): boolean;
         function OptPass1SXTW(var p: tai): Boolean;
 
@@ -797,6 +798,47 @@ Implementation
     begin
       Result := GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
         RemoveSuperfluousFMov(p, hp1, 'FOpFMov2FOp');
+    end;
+
+
+  { a floating point zero that is only stored doesn't need a register }
+  function TCpuAsmOptimizer.OptPass1MOVI(var p: tai): Boolean;
+    var
+      hp1: tai;
+      reg: tregister;
+    begin
+      Result:=false;
+      {
+        movi vN.16b,#0
+        str  sN,[ref]              (or dN)
+
+        into
+
+        str  wzr,[ref]             (or xzr)
+      }
+      reg:=taicpu(p).oper[0]^.reg;
+      if (taicpu(p).ops=2) and
+        (taicpu(p).oper[1]^.typ=top_const) and
+        (taicpu(p).oper[1]^.val=0) and
+        GetNextInstruction(p,hp1) and
+        MatchInstruction(hp1,[A_STR,A_STUR],[PF_None]) and
+        (getregtype(taicpu(hp1).oper[0]^.reg)=R_MMREGISTER) and
+        (getsupreg(taicpu(hp1).oper[0]^.reg)=getsupreg(reg)) and
+        (getsubreg(taicpu(hp1).oper[0]^.reg) in [R_SUBMMS,R_SUBMMD]) then
+        begin
+          TransferUsedRegs(TmpUsedRegs);
+          UpdateUsedRegs(TmpUsedRegs,tai(p.next));
+          if not RegUsedAfterInstruction(taicpu(hp1).oper[0]^.reg,hp1,TmpUsedRegs) then
+            begin
+              DebugMsg(SPeepholeOptimization + 'MoviStr2Str', p);
+              if getsubreg(taicpu(hp1).oper[0]^.reg)=R_SUBMMS then
+                taicpu(hp1).oper[0]^.reg:=NR_WZR
+              else
+                taicpu(hp1).oper[0]^.reg:=NR_XZR;
+              RemoveCurrentP(p,hp1);
+              Result:=true;
+            end;
+        end;
     end;
 
 
@@ -2400,6 +2442,39 @@ Implementation
           p:=hp2;
           DebugMsg(SPeepholeOptimization + 'CMPB.E/NE2CBNZ/CBZ done', p);
           Result:=true;
+          exit;
+        end;
+      {
+         sub reg0,reg1,op                       (or add)
+         cmp reg0,#0
+         b.ge/b.lt label
+
+         into
+
+         subs reg0,reg1,op
+         b.pl/b.mi label
+      }
+      if MatchOpType(taicpu(p),top_reg,top_const) and
+        (taicpu(p).oper[1]^.val=0) and
+        GetNextInstruction(p,hp1) and
+        MatchInstruction(hp1,A_B,[PF_None]) and
+        (taicpu(hp1).condition in [C_GE,C_LT]) and
+        GetLastInstruction(p,hp2) and
+        MatchInstruction(hp2,[A_ADD,A_SUB],[C_None],[PF_None]) and
+        (taicpu(hp2).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+        (getsupreg(taicpu(p).oper[0]^.reg)<RS_XZR) and
+        (taicpu(hp2).oper[2]^.typ in [top_const,top_reg]) and
+        not FlagsUsedAfterJump(hp1) then
+        begin
+          DebugMsg(SPeepholeOptimization + 'SubCmpB2SubsB done', p);
+          taicpu(hp2).oppostfix:=PF_S;
+          if taicpu(hp1).condition=C_GE then
+            taicpu(hp1).condition:=C_PL
+          else
+            taicpu(hp1).condition:=C_MI;
+          AllocRegBetween(NR_DEFAULTFLAGS,hp2,hp1,UsedRegs);
+          RemoveCurrentP(p,hp1);
+          Result:=true;
         end;
     end;
 
@@ -2528,6 +2603,8 @@ Implementation
               Result:=OptPass1Mov(p);
             A_MOVZ:
               Result:=OptPass1MOVZ(p);
+            A_MOVI:
+              Result:=OptPass1MOVI(p);
             A_STP:
               Result:=OptPass1STP(p);
             A_LSR,
