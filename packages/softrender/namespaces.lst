@@ -1,0 +1,4 @@
+{s*:src/}=namespaced/
+{i+:src/}
+src/softrender.pp=namespaced/System.SoftRender.pp
+src/softrenderimg.pp=namespaced/FpImage.SoftRender.pp
