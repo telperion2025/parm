@@ -27,7 +27,7 @@ begin
     P.Email := '';
     P.Description := '3D renderer that draws with the processor only.';
     P.NeedLibC:= false;
-    P.OSes:=[linux,darwin,freebsd,netbsd,openbsd,win32,win64];
+    P.OSes:=[linux,darwin,freebsd,netbsd,openbsd,win32,win64]+[wasip1,wasip1threads];
 
     P.SourcePath.Add('src');
 
@@ -39,9 +39,11 @@ begin
         end;
 
     P.ExamplePath.Add('examples');
+    P.ExamplePath.Add('examples/web');
     P.Targets.AddExampleUnit('softscene.pp');
     P.Targets.AddExampleProgram('softdemo.pp');
     P.Targets.AddExampleProgram('softstill.pp');
+    P.Targets.AddExampleProgram('softweb.pp',[wasip1]);
 
     P.NamespaceMap:='namespaces.lst';
 

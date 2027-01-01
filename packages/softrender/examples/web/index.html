@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PARMA 3D in the browser</title>
+<meta name="claude:search" content="A live 3D scene drawn by a Pascal program compiled to WebAssembly: boxes, spheres and rings turn above a tiled floor. Buttons pause it and choose the picture size, and the page shows the time per picture. A software renderer demo, no graphics card used.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:#8fb4d9;color:#10202f;font:16px/1.5 "Helvetica Neue",Arial,sans-serif;color-scheme:light}
+main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+canvas{display:block;width:100%;height:100%;object-fit:contain}
+footer{background:#10202f;color:#fff;padding:14px max(4vw,16px);display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
+h1{font-size:20px;line-height:1.2;margin:0}
+p{margin:0}
+#time{font-variant-numeric:tabular-nums}
+#controls{margin-left:auto;display:flex;gap:10px}
+button,select{font:inherit;min-height:44px;padding:0 16px;border:0;border-radius:6px;background:#f2c14e;color:#10202f}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+</style>
+</head>
+<body>
+<main><canvas id="picture" role="img" aria-label="Boxes, spheres and rings turning above a tiled floor"></canvas></main>
+<footer>
+  <div><h1>Pascal, compiled to WebAssembly by PARMA</h1>
+  <p id="time" aria-live="off">Loading…</p></div>
+  <div id="controls">
+    <select id="size" aria-label="Picture size"><option>640 x 360</option><option selected>960 x 540</option><option>1280 x 720</option><option>1920 x 1080</option></select>
+    <button id="pause">Pause</button>
+  </div>
+</footer>
+<script type="module">
+{
+  const $=id=>document.getElementById(id), canvas=$('picture'), context=canvas.getContext('2d');
+  let memory;
+
+  // The few services of the WebAssembly System Interface that the run-time library needs to start
+  const view=()=>new DataView(memory.buffer);
+  const services={
+    args_sizes_get(count,size){ view().setUint32(count,0,true); view().setUint32(size,0,true); return 0; },
+    environ_sizes_get(count,size){ return services.args_sizes_get(count,size); },
+    args_get:()=>0,
+    environ_get:()=>0,
+    clock_time_get(id,precision,result){ view().setBigUint64(result,BigInt(Math.round((id?performance.now():Date.now())*1e6)),true); return 0; },
+    random_get(address,size){ crypto.getRandomValues(new Uint8Array(memory.buffer,address,size)); return 0; },
+    fd_write(file,parts,count,written){
+      let text='', size=0;
+      for(let i=0;i<count;i++){
+        const address=view().getUint32(parts+i*8,true), length=view().getUint32(parts+i*8+4,true);
+        text+=new TextDecoder().decode(new Uint8Array(memory.buffer,address,length)); size+=length;
+      }
+      console.log(text); view().setUint32(written,size,true); return 0;
+    },
+    proc_exit(code){ throw new Error('The program ended with code '+code); }
+  };
+  // 8: there is no such file
+  const wasi_snapshot_preview1=new Proxy(services,{get:(all,name)=>all[name]??(()=>8)});
+
+  const start=async()=>{
+    const {instance}=await WebAssembly.instantiate(await (await fetch('softweb.wasm')).arrayBuffer(),{wasi_snapshot_preview1});
+    const {_initialize,Resize,Draw,Triangles,memory:m}=instance.exports;
+    memory=m;
+    _initialize();
+
+    let width,height,running=!matchMedia('(prefers-reduced-motion: reduce)').matches,clock=1,before=0,pictures=0,spent=0,shown=0;
+    const draw=()=>{
+      const begin=performance.now(), address=Draw(clock);
+      spent+=performance.now()-begin; pictures++;
+      context.putImageData(new ImageData(new Uint8ClampedArray(memory.buffer,address,width*height*4),width,height),0,0);
+    };
+    const report=()=>{
+      $('time').textContent=`${(spent/pictures).toFixed(1)} ms per picture, ${Triangles()} triangles, drawn without the graphics card`;
+      spent=pictures=0;
+    };
+    const resize=()=>{
+      [width,height]=$('size').value.split(' x ').map(Number);
+      canvas.width=width; canvas.height=height;
+      Resize(width,height); spent=pictures=0; draw(); report();
+    };
+    const frame=now=>{
+      if(running){
+        clock+=Math.min(now-before,100)/1000; draw();
+        if(now-shown>500){ shown=now; report(); }
+      }
+      before=now;
+      requestAnimationFrame(frame);
+    };
+    const label=()=>$('pause').textContent=running?'Pause':'Play';
+    $('size').addEventListener('change',resize);
+    $('pause').addEventListener('click',()=>{ running=!running; label(); });
+    label(); resize(); requestAnimationFrame(frame);
+  };
+  start().catch(error=>{ $('time').textContent='The scene could not be shown: '+error.message; });
+}
+</script>
+</body>
+</html>
