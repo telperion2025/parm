@@ -1394,9 +1394,16 @@ implementation
          (para.location^.loc in [LOC_REFERENCE,LOC_CREFERENCE]) and
          (para.location^.reference.index=NR_EVAL_STACK_BASE) and
          (para.location^.reference.offset=0) and
-         (def_cgsize(para.location^.Def)=destloc.size) and
-         (destloc.loc=LOC_REGISTER) then
-        a_load_stack_loc(list,para.location^.Def,destloc)
+         (((destloc.loc=LOC_REGISTER) and
+           (is_64bit(para.location^.Def)=(destloc.size in [OS_64,OS_S64]))) or
+          (destloc.loc=LOC_FPUREGISTER)) then
+        begin
+          { the unused bits of small results are not defined }
+          if (destloc.loc=LOC_REGISTER) and
+             (destloc.size in [OS_8,OS_S8,OS_16,OS_S16]) then
+            resize_stack_int_val(list,s32inttype,cgsize_orddef(destloc.size),false);
+          a_load_stack_loc(list,para.location^.Def,destloc);
+        end
       { a parameter that is kept in a WebAssembly local }
       else if assigned(para.location) and (not assigned(para.location^.next)) and
          (para.location^.loc in [LOC_REFERENCE,LOC_CREFERENCE]) and

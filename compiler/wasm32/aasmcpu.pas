@@ -967,6 +967,11 @@ uses
               PopVal_RefType;
               PushVal(wbt_i32);
             end;
+          a_select:
+            begin
+              PopVal(wbt_i32);
+              PushVal(PopVal(PopVal));
+            end;
           a_drop:
             PopVal;
           a_unreachable:
@@ -2269,6 +2274,7 @@ uses
           a_nop,
           a_return,
           a_drop,
+          a_select,
           a_i32_eqz,
           a_i32_eq,
           a_i32_ne,
@@ -2987,6 +2993,8 @@ uses
             WriteByte($01);
           a_return:
             WriteByte($0F);
+          a_select:
+            WriteByte($1B);
           a_drop:
             WriteByte($1A);
           a_memory_size:

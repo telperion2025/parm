@@ -736,6 +736,7 @@ Unit rawasmtext;
                 a_return,
                 a_ref_is_null,
                 a_drop,
+                a_select,
                 a_memory_size,
                 a_memory_grow,
                 a_memory_fill,

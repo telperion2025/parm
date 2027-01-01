@@ -157,7 +157,7 @@ begin
 end;
 
 
-{$if defined(HAS_MEMORYMANAGER) and (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{$if defined(HAS_MEMORYMANAGER) and (defined(cpux86_64) or defined(cpuaarch64) or defined(cpuwasm32)) and not defined(FPC_NO_DEFAULT_HEAP)}
 { Whether size bytes fit in the block p without resizing it. Also false if another memory manager is in use. }
 function default_heap_has_room(p: pointer; size: SizeUInt): boolean;
 begin
@@ -2544,7 +2544,7 @@ begin
 {$endif HAS_SYSOSFREE}
 end;
 
-{$if (defined(cpux86_64) or defined(cpuaarch64)) and not defined(FPC_NO_DEFAULT_HEAP)}
+{$if (defined(cpux86_64) or defined(cpuaarch64) or defined(cpuwasm32)) and not defined(FPC_NO_DEFAULT_HEAP)}
 { Whether size bytes fit in the block p without resizing it. Also false if another memory manager is in use.
   Finds the size like SysMemSize, but without a call. }
 function default_heap_has_room(p: pointer; size: SizeUInt): boolean;
