@@ -190,9 +190,11 @@ unit optvect;
       vec_overwrite_a = [vo_select];
       vec_overwrite_c = [vo_mla,vo_mls,vo_fma];
       vec_no_register = 255;
-      { operations per iteration from which on a loop with a sum whose order has to be
-        kept is vectorised, and the number of iterations it needs then }
-      vec_min_ordered_work = 8;
+      { Work per iteration from which on a loop with a sum whose order has to be kept is
+        vectorised, and the number of iterations it needs then. An integer operation
+        counts 1, one with floating point numbers 2, a division or square root 10.
+        Measured on an Apple M4. }
+      vec_min_ordered_work = 21;
       vec_min_ordered_iterations = 16;
 
     var
@@ -519,9 +521,17 @@ unit optvect;
           begin
             work:=0;
             for i:=0 to count-1 do
-              if values[i].live and not values[i].ordered and
-                 not(values[i].op in vec_persistent+[vo_load,vo_store,vo_ext,vo_trunc,vo_fext,vo_ftrunc]) then
-                inc(work);
+              if values[i].live and not values[i].ordered then
+                case values[i].op of
+                  vo_fdiv,vo_fsqrt:
+                    inc(work,10);
+                  vo_itof,vo_fadd..vo_fmul,vo_fneg..vo_fmax,vo_fcmpeq..vo_fcmpge:
+                    inc(work,2);
+                  vo_const..vo_store,vo_ext..vo_ftrunc:
+                    ;
+                  else
+                    inc(work);
+                end;
             if work<vec_min_ordered_work then
               exit;
           end;
