@@ -546,7 +546,7 @@ unit optvect;
                 exit;
 {$ifdef x86_64}
               { operations with lanes that aren't used could raise exceptions }
-              if values[i].op in [vo_fadd..vo_fdiv,vo_fext,vo_ftrunc,vo_fcmpeq..vo_fcmpge] then
+              if values[i].op in [vo_fadd..vo_fdiv,vo_fmin,vo_fmax,vo_fext,vo_ftrunc,vo_fcmpeq..vo_fcmpge] then
                 restlanes:=max(restlanes,16 div min(longint(values[i].size),longint(values[values[i].a].size)));
 {$endif x86_64}
               if not(values[i].op in [vo_const,vo_splat]) then
@@ -753,6 +753,7 @@ unit optvect;
         procedure execif(n : tifnode);
         function select(mask,t,f : longint;isfloat : boolean) : longint;
 
+        function deadafterloop(n : tnode) : boolean;
         function checkreductions(out needlast : boolean) : boolean;
         function checkoverlaps : boolean;
         function analyze(out needlast : boolean) : boolean;
@@ -2054,6 +2055,18 @@ unit optvect;
               else
                 exit(newvalue(vo_min,size,f,t,-1,0,m.signed));
           end;
+{$ifdef x86_64}
+        { Without FASTMATH, NaNs and signed zeros matter: if the comparison is false, the result is f.
+          That is how MINPS and MAXPS work, if f is the second operand and the operands are compared
+          in the same way. They also raise the same exceptions as the comparison. }
+        if (m.size=size) and isfloat and (m.op=vo_fcmpgt) then
+          begin
+            if (t=m.a) and (f=m.b) then
+              exit(newvalue(vo_fmax,size,t,f));
+            if (t=m.b) and (f=m.a) then
+              exit(newvalue(vo_fmin,size,t,f));
+          end;
+{$endif x86_64}
         mask:=resize(mask,true,size);
         if failed then
           exit;
@@ -2231,6 +2244,22 @@ unit optvect;
       end;
 
 
+    { Nothing reads the value the variable has after the loop. The loops that have already been
+      vectorised don't matter: the life information was calculated before, and they read no
+      variables that weren't alive. }
+    function tvectorizer.deadafterloop(n : tnode) : boolean;
+      begin
+        result:=assigned(n.optinfo) and assigned(loop.successor) and
+          assigned(loop.successor.optinfo) and
+          isprivatevar(n) and
+          ((n.nodetype=temprefn) or
+           (n.nodetype=loadn) and
+           (tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) and
+           not(vo_is_funcret in tabstractvarsym(tloadnode(n).symtableentry).varoptions)) and
+          not(n.optinfo^.index in loop.successor.optinfo^.life);
+      end;
+
+
     { a variable whose value depends on the previous iteration has to be a
       sum or something else for which the order doesn't matter }
     function tvectorizer.checkreductions(out needlast : boolean) : boolean;
@@ -2245,7 +2274,7 @@ unit optvect;
             if scalars[i].phi<0 then
               begin
                 { its value after the loop is the one of the last iteration, which is left to the scalar loop }
-                if not scalars[i].local then
+                if not scalars[i].local and not deadafterloop(scalars[i].node) then
                   needlast:=true;
                 continue;
               end;

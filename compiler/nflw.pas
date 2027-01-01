@@ -1748,6 +1748,10 @@ implementation
            (left.nodetype in [gtn,gten,ltn,lten]) and IsSingleStatement(right,thenstmnt) and
            ((t1=nil) or IsSingleStatement(t1,elsestmnt)) and
           (thenstmnt.nodetype=assignn) and ((t1=nil) or (elsestmnt.nodetype=assignn)) and
+          { +0 and -0 are equal: for them min/max take the second parameter, while
+            <= and >= select the then branch }
+          ((left.nodetype in [gtn,ltn]) or not(is_real(taddnode(left).left.resultdef)) or
+           (cs_opt_fastmath in current_settings.optimizerswitches)) and
           not(might_have_sideeffects(left)) and
           ((t1=nil) or tassignmentnode(thenstmnt).left.isequal(tassignmentnode(elsestmnt).left)) and
           ((t1<>nil) or is_direct_local_target(tassignmentnode(thenstmnt).left)) and
