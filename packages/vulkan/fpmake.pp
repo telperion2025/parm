@@ -20,7 +20,7 @@ begin
     P.Version:='3.3.1';
     P.Dependencies.Add('softrender');
 
-    P.Author := 'the PARM developers, The Khronos Group Inc.';
+    P.Author := 'the PARMA developers, The Khronos Group Inc.';
     P.License := 'LGPL with modification; unit vulkan: Apache-2.0 or MIT';
     P.HomepageURL := 'www.freepascal.org';
     P.Email := '';

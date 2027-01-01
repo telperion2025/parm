@@ -1,6 +1,6 @@
 {
     This file is part of the Free Component Library.
-    Copyright (c) 2027 by the PARM developers
+    Copyright (c) 2027 by the PARMA developers
 
     A window for vulkanrender, where there is an X server.
 

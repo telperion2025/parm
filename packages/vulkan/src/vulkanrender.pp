@@ -1,6 +1,6 @@
 {
     This file is part of the Free Component Library.
-    Copyright (c) 2027 by the PARM developers
+    Copyright (c) 2027 by the PARMA developers
 
     A 3D renderer that draws with the graphics chip, through Vulkan.
 
@@ -350,7 +350,7 @@ begin
       SetLength(Available,Count+1);
       Check(vkEnumerateInstanceExtensionProperties(nil,@Count,@Available[0]),'Extensions of Vulkan');
       App:=TVkApplicationInfo.Make;
-      App.pEngineName:='PARM';
+      App.pEngineName:='PARMA';
       App.apiVersion:=VK_API_VERSION_1_0;
       Info:=TVkInstanceCreateInfo.Make;
       Info.pApplicationInfo:=@App;

@@ -1,6 +1,6 @@
 {
     This file is part of the Free Component Library.
-    Copyright (c) 2027 by the PARM developers
+    Copyright (c) 2027 by the PARMA developers
 
     Writes the unit vulkan from Vulkan's official description, vk.xml.
 

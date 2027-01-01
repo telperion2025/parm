@@ -52,7 +52,7 @@ begin
   Last:=StrToIntDef(ParamStr(4),0);
   Scene:=nil;
   Box:=nil;
-  Renderer:=TVulkanRenderer.CreateWindow('PARM and Vulkan',
+  Renderer:=TVulkanRenderer.CreateWindow('PARMA and Vulkan',
     StrToIntDef(ParamStr(1),960),StrToIntDef(ParamStr(2),540));
   try
     TVulkanRenderer(Renderer).VSync:=Last=0;
