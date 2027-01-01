@@ -3,7 +3,10 @@
   result of the plain comparison), scalars whose last value is used or not used
   after the loop, products at the limits of a 16 bit multiplication, constants }
 program tvect4;
-{$mode objfpc}{$modeswitch nestedprocvars}
+{$mode objfpc}
+
+uses
+  math;
 
 const
   N=67;
@@ -300,11 +303,9 @@ end;
 
 begin
   limits(false);
-  { comparisons with a NaN raise an exception on x86 unless they are masked }
-{$if defined(cpux86_64)}
-  setmxcsr(getmxcsr or $1f80);
-  limits(true);
-{$elseif defined(cpuaarch64)}
+{$if defined(cpux86_64) or defined(cpuaarch64)}
+  { comparisons with a NaN may raise an exception }
+  SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,exUnderflow,exPrecision]);
   limits(true);
 {$endif}
   zeros;
