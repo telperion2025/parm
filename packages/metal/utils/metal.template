@@ -60,6 +60,8 @@ type
   dispatch_data_t = pointer;
   dispatch_block_t = reference to procedure; cdecl; cblock;
 
+@SIMPLE@
+
 @ENUMS@
 
 type

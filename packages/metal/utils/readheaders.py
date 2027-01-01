@@ -16,7 +16,7 @@ SOURCE = """
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CAMetalDisplayLink.h>
 """
-FILTERS = ["MTL", "CAMetal"]
+FILTERS = ["MTL", "CAMetal", "CAEDRMetadata", "CAFrameRateRange"]
 # the names of the nodes that describe a declaration or a constant value
 KINDS = {
     "EnumDecl", "EnumConstantDecl", "TypedefDecl", "RecordDecl", "FieldDecl",

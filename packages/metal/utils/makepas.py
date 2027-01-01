@@ -35,7 +35,7 @@ BASIC = {
     "NSTimeInterval": "NSTimeInterval", "IOSurfaceRef": "IOSurfaceRef",
     "kern_return_t": "cint", "task_id_token_t": "cuint32", "mach_port_t": "cuint32",
     "dispatch_queue_t": "dispatch_queue_t", "dispatch_data_t": "dispatch_data_t",
-    "dispatch_block_t": "dispatch_block_t", "instancetype": "instancetype",
+    "dispatch_block_t": "dispatch_block_t", "instancetype": "id",
     "SEL": "SEL", "id": "id", "Class": "pobjc_class",
     "NSErrorDomain": "NSString", "NSNotificationName": "NSString",
     "NSErrorUserInfoKey": "NSString", "NSRunLoopMode": "NSString",
@@ -55,6 +55,22 @@ INLINE = {
     "MTLTextureSwizzleChannelsMake", "MTLIndirectCommandBufferExecutionRangeMake",
     "MTLPackedFloat3Make", "MTLPackedFloatQuaternionMake", "MTL4BufferRangeMake",
 }
+
+
+# the methods of the protocols of CocoaAll, for the classes that adopt them
+ADOPTED = {
+    "NSCopying": ["function copyWithZone(zone: NSZonePtr): id; message 'copyWithZone:';"],
+    "NSCoding": ["procedure encodeWithCoder(aCoder: NSCoder); message 'encodeWithCoder:';",
+                 "function initWithCoder(aDecoder: NSCoder): id; message 'initWithCoder:';"],
+    "NSFastEnumeration": [
+        "function countByEnumeratingWithState_objects_count(state: NSFastEnumerationStatePtr; "
+        "buffer: idPtr; len: NSUInteger): NSUInteger; "
+        "message 'countByEnumeratingWithState:objects:count:';"],
+}
+ADOPTED["NSSecureCoding"] = ADOPTED["NSCoding"] + [
+    "class function supportsSecureCoding: ObjCBOOL; message 'supportsSecureCoding';"]
+MAX_NAME = 127  # the compiler ignores the rest of an identifier
+MAX_SELECTOR = 255
 
 
 class Skip(Exception):
@@ -78,6 +94,7 @@ class Generator:
         self.functions, self.variables, self.constants = {}, {}, {}
         self.loose = []  # constants of enumerations without a name
         self.blocks = {}
+        self.constant_names = {}
         self.pointers = {}
         self.skipped = []
         self.cocoa = cocoa_classes()
@@ -159,7 +176,7 @@ class Generator:
     def clean(t):
         t = re.sub(r"\b(const|volatile|__strong|__weak|__autoreleasing|__unsafe_unretained|"
                    r"_Nullable|_Nonnull|_Null_unspecified|_Nullable_result|__kindof|struct|enum|"
-                   r"restrict|oneway|NS_NOESCAPE)\b", " ", t)
+                   r"restrict|oneway|(?:API|NS|CA|CF)_[A-Z_]+)\b", " ", t)
         t = re.sub(r"__attribute__\(\(.*?\)\)+", " ", t)
         return re.sub(r"\s+", " ", t).strip()
 
@@ -255,13 +272,21 @@ class Generator:
             name += "_"
         return name
 
+    @staticmethod
+    def method_name(selector):
+        """Without the parts before the last one if the name is too long."""
+        parts = selector.rstrip(":").split(":")
+        while len("_".join(parts)) > MAX_NAME:
+            del parts[-2]
+        return "_".join(parts)
+
     def member_names(self, d):
         """Everything that is visible in a class or protocol, in lower case."""
         names = set()
         while d:
             for m in d.get("inner", []):
                 if m["kind"] == "ObjCMethodDecl":
-                    names.add(m["name"].rstrip(":").replace(":", "_").lower())
+                    names.add(self.method_name(m["name"]).lower())
             for p in d.get("protocols", []):
                 if p in self.protocols and self.protocols[p] is not d:
                     names |= self.member_names(self.protocols[p])
@@ -270,7 +295,9 @@ class Generator:
 
     def method(self, m, owner, members):
         selector = m["name"]
-        name = self.identifier(selector.rstrip(":").replace(":", "_"))
+        if len(selector) > MAX_SELECTOR:
+            raise Skip("the compiler only supports selectors of %d characters" % MAX_SELECTOR)
+        name = self.identifier(self.method_name(selector))
         static = not m.get("instance", False)
         if static and any(o == (selector, True) for o in self.current):
             name += "_"
@@ -278,7 +305,7 @@ class Generator:
         for p in m.get("inner", []):
             if p["kind"] != "ParmVarDecl":
                 continue
-            context = owner + "_" + selector.rstrip(":").replace(":", "_") + "_Block"
+            context = owner + "_" + self.method_name(selector) + "_Block"
             t = self.pascal(p["type"], context)
             if m.get("isImplicit") and selector.startswith("set"):
                 p = dict(p, name="newValue")
@@ -297,6 +324,17 @@ class Generator:
         self.current = {(m["name"], m.get("instance", False)) for m in d.get("inner", [])
                         if m["kind"] == "ObjCMethodDecl"}
         return self.methods(d, self.member_names(d))
+
+    def adopted(self, d):
+        """A class must declare the methods of its protocols again."""
+        out, own = [], {m["name"] for m in d.get("inner", []) if m["kind"] == "ObjCMethodDecl"}
+        for p in d.get("protocols", []):
+            lines = ["    " + line for line in ADOPTED.get(p, [])]
+            if p in self.protocols:
+                lines = self.body(self.protocols[p]) + self.adopted(self.protocols[p])
+            out += [line for line in lines if line not in out and
+                    re.search("message '(.*)'", line).group(1) not in own]
+        return out
 
     def ordered(self, where, parents):
         """Parents before children."""
@@ -355,6 +393,16 @@ class Generator:
                     nr += 1
         return lines
 
+    def field_names(self, d):
+        """Also those in unions and records without a name."""
+        out = []
+        for f in d.get("inner", []):
+            if f["kind"] == "FieldDecl" and f.get("name"):
+                out.append(f["name"])
+            elif f["kind"] == "RecordDecl" and not f.get("name"):
+                out += self.field_names(f)
+        return out
+
     def record_names(self):
         def parents(d):
             out = []
@@ -365,6 +413,15 @@ class Generator:
                     out.append(t)
             return out
         return self.ordered(self.records, parents)
+
+    def constant(self, name, value):
+        """The name for Pascal; None for one that differs only in case from another."""
+        known = self.constant_names.setdefault(name.lower(), (name, value))
+        if known[0] == name:
+            return name
+        if known[1] == value:
+            return None
+        return name + "_"
 
     # ---- output
 
@@ -377,8 +434,8 @@ class Generator:
         for name, (base, values) in self.enums.items():
             enums += ["type", "  %s = %s;" % (name, self.pascal(base)),
                       "  %sPtr = ^%s;" % (name, name), "", "const"]
-            enums += ["  %s = %s;" % (n, v if v < 2**64 - 1 else "High(NSUInteger)")
-                      for n, v in values] + [""]
+            enums += ["  %s = %s;" % (self.constant(n, v), v if v < 2**64 - 1 else "High(NSUInteger)")
+                      for n, v in values if self.constant(n, v)] + [""]
         for name in self.record_names():
             try:
                 records += ["  %s = record" % name] + self.fields(self.records[name], "    ") + \
@@ -398,14 +455,16 @@ class Generator:
             except Skip as e:
                 self.skipped.append("%s: %s" % (name, e))
 
-        aliases, bodies = [], []
+        simple, aliases, bodies = [], [], []
         for name, t in self.typedefs.items():
             if name in self.records or name in self.enums or "_" + name in self.records:
                 continue
             try:
                 result = self.pascal(t, name)
                 if result != name:
-                    aliases.append("  %s = %s;" % (name, result))
+                    # the records use some of these
+                    (simple if result in BASIC.values() else aliases).append(
+                        "  %s = %s;" % (name, result))
             except Skip as e:
                 self.skipped.append("%s: %s" % (name, e))
         for name in self.ordered(self.protocols, lambda d: d.get("protocols", [])):
@@ -416,12 +475,13 @@ class Generator:
             bodies += self.body(d) + ["  end;", ""]
         for name in self.ordered(self.classes, lambda d: [d.get("super")]):
             d = self.classes[name]
-            if "super" not in d:
-                self.skipped.append("class " + name)
+            if "super" not in d:  # only mentioned in the headers
+                if name not in self.protocols and name not in self.cocoa:
+                    self.skipped.append("class %s: no declaration" % name)
                 continue
             up = [d["super"]] + self.protocol_list(d.get("protocols", []), ())
             bodies += ["  %s = objcclass external (%s)" % (name, ", ".join(up))]
-            bodies += self.body(d) + ["  end;", ""]
+            bodies += self.body(d) + self.adopted(d) + ["  end;", ""]
         for (owner, name), d in self.categories.items():
             bodies += ["  %s_%s = objccategory external (%s)" % (owner, name, owner)]
             bodies += self.body(dict(d, name=owner)) + ["  end;", ""]
@@ -455,7 +515,7 @@ class Generator:
         blocks = ["  %s = %s; cdecl; cblock;" % b for b in self.blocks.items()]
         with open(os.path.join(HERE, "metal.template")) as f:
             text = f.read()
-        for key, lines in (("ENUMS", enums), ("RECORDS", records), ("CONSTANTS", consts),
+        for key, lines in (("SIMPLE", simple), ("ENUMS", enums), ("RECORDS", records), ("CONSTANTS", consts),
                            ("FORWARD", forward), ("POINTERS", pointers), ("ALIASES", aliases),
                            ("BLOCKS", blocks), ("BODIES", bodies), ("FUNCTIONS", functions),
                            ("VARIABLES", variables), ("SDK", [self.sdk])):
@@ -466,22 +526,24 @@ class Generator:
         """Programs that print the sizes of the records and the constants."""
         records = [r for r in self.record_names() if not any(s.startswith(r + ":") for s in self.skipped)]
         values = [c for e in self.enums.values() for c in e[1]] + self.loose
-        c = ["/* Generated by utils/makepas.py */", "#import <Metal/Metal.h>",
-             "#import <QuartzCore/CAMetalLayer.h>", "#include <stdio.h>", "int main(void) {"]
+        # some of the constants are for iOS only
+        c = ["/* Generated by utils/makepas.py */", "#include <os/availability.h>",
+             "#undef API_UNAVAILABLE", "#define API_UNAVAILABLE(...)", "#import <Metal/Metal.h>",
+             "#import <QuartzCore/CAMetalLayer.h>", "#import <QuartzCore/CAMetalDisplayLink.h>",
+             "#include <stddef.h>", "#include <stdio.h>", "int main(void) {"]
         p = ["{ Generated by utils/makepas.py }", "program tlayout;", "{$mode objfpc}",
              "uses CocoaAll, metal;", "begin"]
         for r in records:
-            fields = [f["name"] for f in self.records[r].get("inner", [])
-                      if f["kind"] == "FieldDecl" and f.get("name")]
+            fields = self.field_names(self.records[r])
             c.append('  printf("%s %%zu\\n", sizeof(%s));' % (r, r))
             p.append("  writeln('%s ',sizeof(%s));" % (r, r))
             for f in fields:
                 c.append('  printf("%s.%s %%zu\\n", __builtin_offsetof(%s, %s));' % (r, f, r, f))
                 p.append("  writeln('%s.%s ',PtrUInt(@%sPtr(nil)^.%s));" %
                          (r, f, r, self.identifier(f)))
-        for n, _ in values:
+        for n, v in values:
             c.append('  printf("%s %%llu\\n", (unsigned long long)%s);' % (n, n))
-            p.append("  writeln('%s ',QWord(%s));" % (n, n))
+            p.append("  writeln('%s ',QWord(%s));" % (n, self.constant(n, v) or n))
         return "\n".join(c + ["}", ""]), "\n".join(p + ["end.", ""])
 
 
