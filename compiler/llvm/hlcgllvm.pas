@@ -131,9 +131,7 @@ uses
       procedure a_loadmm_reg_intreg(list: TAsmList; fromsize, tosize: tdef; mmreg, intreg: tregister; shuffle: pmmshuffle); override;
 
       function get_call_result_cgpara(pd: tabstractprocdef; forceresdef: tdef): tcgpara; override;
-     protected
       procedure gen_load_loc_function_result(list: TAsmList; vardef: tdef; const l: tlocation); override;
-     public
       procedure gen_load_loc_cgpara(list: TAsmList; vardef: tdef; const l: tlocation; const cgpara: tcgpara); override;
       procedure gen_load_cgpara_loc(list: TAsmList; vardef: tdef; const para: TCGPara; var destloc: tlocation; reusepara: boolean); override;
 {$ifdef cpuflags}

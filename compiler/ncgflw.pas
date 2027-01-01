@@ -410,7 +410,16 @@ implementation
            include(flowcontrol,fc_gotolabel);
          include(flowcontrol,fc_exit);
          if assigned(left) then
-           secondpass(left);
+           begin
+             secondpass(left);
+             if not(left.location.loc in [LOC_CONSTANT,LOC_REGISTER,LOC_CREGISTER,LOC_REFERENCE,LOC_CREFERENCE]) then
+               hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false);
+             hlcg.gen_load_loc_function_result(current_asmdata.CurrAsmList,left.resultdef,left.location);
+             location_freetemp(current_asmdata.CurrAsmList,left.location);
+             hlcg.a_jmp_always(current_asmdata.CurrAsmList,current_procinfo.CurrReturnLabel);
+             paramanager.freecgpara(current_asmdata.CurrAsmList,current_procinfo.procdef.funcretloc[calleeside]);
+             exit;
+           end;
 
          if (fc_unwind_exit in flowcontrol) then
            hlcg.g_local_unwind(current_asmdata.CurrAsmList,current_procinfo.CurrExitLabel)

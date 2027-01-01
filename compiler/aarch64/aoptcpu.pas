@@ -82,6 +82,7 @@ Interface
         function PostPeepholeOptTST(var p: tai): Boolean;
         function PostPeepholeOptCall(var p: tai): Boolean;
         procedure DelayFrame;
+        procedure SimplifyJumps;
       protected
         { Like UpdateUsedRegs, but ignores deallocations }
         class procedure UpdateIntRegsNoDealloc(var AUsedRegs: TAllUsedRegs; p: Tai); static;
@@ -3860,6 +3861,266 @@ Implementation
     begin
       inherited PostPeepHoleOpts;
       DelayFrame;
+      SimplifyJumps;
+    end;
+
+
+  { Jumps to a "ret" are replaced by it, and loops with the check at the start
+    (from tail recursion, for example) get it at the end as well:
+
+      .L1:                            .L1:
+        ldr   x0,[x19]                  ldr   x0,[x19]
+        cbz   x0,.L2                    cbz   x0,.L2
+        ...                     =>    .L3:
+        b     .L1                       ...
+      .L2:                              ldr   x0,[x19]
+                                        cbnz  x0,.L3
+                                      .L2:
+
+    The first check is removed if it can't be reached anymore.  }
+  procedure TCpuAsmOptimizer.SimplifyJumps;
+    const
+      { instructions before the conditional jump }
+      maxcheck = 4;
+    var
+      labels: array of tai;
+      firstnr: longint;
+
+    function Target(p: tai): tasmlabel;
+      var
+        op: poper;
+      begin
+        result:=nil;
+        if not(taicpu(p).opcode in [A_B,A_CBZ,A_CBNZ]) then
+          exit;
+        op:=taicpu(p).oper[taicpu(p).ops-1];
+        if (op^.typ=top_ref) and
+          assigned(op^.ref^.symbol) and
+          (op^.ref^.symbol is tasmlabel) and
+          (op^.ref^.offset=0) then
+          result:=tasmlabel(op^.ref^.symbol);
+      end;
+
+    function FindLabel(l: tasmlabel): tai;
+      begin
+        result:=nil;
+        if (l.labelnr>=firstnr) and (l.labelnr<firstnr+length(labels)) then
+          result:=labels[l.labelnr-firstnr];
+        if assigned(result) and (tai_label(result).labsym<>l) then
+          result:=nil;
+      end;
+
+    procedure FindLabels;
+      var
+        hp: tai;
+        lastnr: longint;
+      begin
+        labels:=nil;
+        firstnr:=high(longint);
+        lastnr:=-1;
+        hp:=tai(asml.first);
+        while assigned(hp) do
+          begin
+            if hp.typ=ait_label then
+              begin
+                firstnr:=min(firstnr,tai_label(hp).labsym.labelnr);
+                lastnr:=max(lastnr,tai_label(hp).labsym.labelnr);
+              end;
+            hp:=tai(hp.next);
+          end;
+        if lastnr<firstnr then
+          exit;
+        setlength(labels,lastnr-firstnr+1);
+        hp:=tai(asml.first);
+        while assigned(hp) do
+          begin
+            if hp.typ=ait_label then
+              labels[tai_label(hp).labsym.labelnr-firstnr]:=hp;
+            hp:=tai(hp.next);
+          end;
+      end;
+
+    { the next instruction; nil if there is something else than labels before it }
+    function NextInstruction(hp: tai): tai;
+      begin
+        repeat
+          hp:=tai(hp.next);
+        until not assigned(hp) or
+          not((hp.typ in SkipInstr) or (hp.typ in [ait_label,ait_align]));
+        if assigned(hp) and (hp.typ<>ait_instruction) then
+          hp:=nil;
+        result:=hp;
+      end;
+
+    { is the label l between p and the next instruction? }
+    function LabelFollows(p: tai; l: tasmlabel): boolean;
+      begin
+        result:=false;
+        repeat
+          p:=tai(p.next);
+          if not assigned(p) or (p.typ=ait_instruction) then
+            exit;
+        until (p.typ=ait_label) and (tai_label(p).labsym=l);
+        result:=true;
+      end;
+
+    procedure RemoveJump(p: tai);
+      begin
+        Target(p).decrefs;
+        asml.remove(p);
+        p.free;
+      end;
+
+    { the check starts at the label start; loopjump is the jump to it }
+    procedure RotateLoop(start,loopjump: tai);
+      var
+        hp,next,check,last: tai;
+        newjump: taicpu;
+        bodylabel: tasmlabel;
+        count,i: longint;
+      begin
+        { find the conditional jump }
+        check:=start;
+        count:=0;
+        repeat
+          check:=NextInstruction(check);
+          if not assigned(check) or (check=loopjump) then
+            exit;
+          if is_calljmp(taicpu(check).opcode) then
+            break;
+          inc(count);
+          if count>maxcheck then
+            exit;
+          for i:=0 to taicpu(check).ops-1 do
+            if (taicpu(check).oper[i]^.typ=top_ref) and
+              assigned(taicpu(check).oper[i]^.ref^.symbol) and
+              (taicpu(check).oper[i]^.ref^.symbol is tasmlabel) then
+              exit;
+        until false;
+        if not assigned(Target(check)) or
+          ((taicpu(check).opcode=A_B) and (taicpu(check).condition=C_None)) or
+          not LabelFollows(loopjump,Target(check)) then
+          exit;
+        { label of the loop body }
+        bodylabel:=nil;
+        hp:=tai(check.next);
+        while assigned(hp) and (hp.typ<>ait_instruction) do
+          begin
+            if hp.typ=ait_label then
+              bodylabel:=tai_label(hp).labsym;
+            hp:=tai(hp.next);
+          end;
+        if not assigned(bodylabel) then
+          begin
+            current_asmdata.getjumplabel(bodylabel);
+            asml.insertafter(tai_label.create(bodylabel),check);
+          end;
+        { copy the check }
+        hp:=start;
+        repeat
+          hp:=NextInstruction(hp);
+          if hp=check then
+            break;
+          asml.insertbefore(tai(hp.getcopy),loopjump);
+        until false;
+        newjump:=taicpu(check.getcopy);
+        case newjump.opcode of
+          A_CBZ:
+            newjump.opcode:=A_CBNZ;
+          A_CBNZ:
+            newjump.opcode:=A_CBZ;
+          else
+            newjump.condition:=inverse_cond(newjump.condition);
+        end;
+        newjump.oper[newjump.ops-1]^.ref^.symbol:=bodylabel;
+        bodylabel.increfs;
+        asml.insertbefore(newjump,loopjump);
+        RemoveJump(loopjump);
+
+        { can the first check still be reached? }
+        hp:=start;
+        while hp<>check do
+          begin
+            if (hp.typ=ait_label) and (tai_label(hp).labsym.getrefs<>0) then
+              exit;
+            hp:=tai(hp.next);
+          end;
+        last:=tai(start.previous);
+        while assigned(last) and (last.typ<>ait_instruction) do
+          begin
+            if not((last.typ in SkipInstr) or (last.typ=ait_align) or
+               ((last.typ=ait_label) and (tai_label(last).labsym.getrefs=0))) then
+              exit;
+            last:=tai(last.previous);
+          end;
+        if not assigned(last) or
+          (taicpu(last).opcode<>A_B) or
+          (taicpu(last).condition<>C_None) then
+          exit;
+        hp:=start;
+        repeat
+          next:=tai(hp.next);
+          if hp=check then
+            begin
+              RemoveJump(hp);
+              break;
+            end;
+          if hp.typ=ait_instruction then
+            begin
+              asml.remove(hp);
+              hp.free;
+            end;
+          hp:=next;
+        until false;
+        if assigned(Target(last)) and LabelFollows(last,Target(last)) then
+          RemoveJump(last);
+      end;
+
+    var
+      hp,next,lab,hp2: tai;
+      seen: array of boolean;
+    begin
+      if not(cs_opt_level2 in current_settings.optimizerswitches) or
+        (current_procinfo.flags*[pi_has_assembler_block,pi_is_assembler]<>[]) then
+        exit;
+      FindLabels;
+      if length(labels)=0 then
+        exit;
+      setlength(seen,length(labels));
+      hp:=tai(asml.first);
+      while assigned(hp) do
+        begin
+          next:=tai(hp.next);
+          if (hp.typ=ait_label) and (FindLabel(tai_label(hp).labsym)=hp) then
+            seen[tai_label(hp).labsym.labelnr-firstnr]:=true
+          else if (hp.typ=ait_instruction) and
+            (taicpu(hp).opcode=A_B) and
+            (taicpu(hp).condition=C_None) and
+            assigned(Target(hp)) then
+            begin
+              lab:=FindLabel(Target(hp));
+              if assigned(lab) then
+                begin
+                  hp2:=NextInstruction(lab);
+                  if assigned(hp2) and
+                    (taicpu(hp2).opcode=A_RET) and
+                    (taicpu(hp2).ops=0) then
+                    begin
+                      if LabelFollows(hp,Target(hp)) then
+                        RemoveJump(hp)
+                      else
+                        begin
+                          asml.insertbefore(tai(hp2.getcopy),hp);
+                          RemoveJump(hp);
+                        end;
+                    end
+                  else if seen[Target(hp).labelnr-firstnr] and
+                    not(cs_opt_size in current_settings.optimizerswitches) then
+                    RotateLoop(lab,hp);
+                end;
+            end;
+          hp:=next;
+        end;
     end;
 
 

@@ -117,6 +117,9 @@ unit procinfo;
 
           { label to leave the sub routine }
           CurrExitLabel : tasmlabel;
+          { label behind the code that loads the function result, if the values are
+            returned directly (see optreturn) }
+          CurrReturnLabel : tasmlabel;
 
           { label for nested exits }
           nestedexitlabel : tlabelsym;
@@ -261,6 +264,7 @@ implementation
         reference_reset(save_regs_ref,sizeof(aint),[]);
         { labels }
         current_asmdata.getjumplabel(CurrExitLabel);
+        CurrReturnLabel:=nil;
         current_asmdata.getjumplabel(CurrGOTLabel);
         CurrBreakLabel:=nil;
         CurrContinueLabel:=nil;

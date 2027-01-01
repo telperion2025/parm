@@ -628,6 +628,14 @@ type
 {$endif FPC_HAS_FEATURE_THREADING}
     thisTs: ThreadState;
 
+{$if defined(FPC_HAS_FEATURE_THREADING) and not defined(FPC_SECTION_THREADVARS) and not defined(DEBUG_HEAP_INC) and defined(CPU64)}
+  {$define HEAP_SINGLE_THREAD_PATH}
+  { Points to thisTs until there can be more than one thread, then it is nil.
+    Used by the common cases of SysGetMem and SysFreeMem that don't call anything, and so don't need a stack frame. }
+  class var
+    singleTs: pThreadState;
+{$endif}
+
   const
     CommonHeaderSize = sizeof(CommonHeader);
   {$if MinFixedChunkSize < CommonHeaderSize + sizeof(FreeChunk)} {$error MinFixedChunkSize does not fit CommonHeader + FreeChunk.} {$endif}
@@ -672,7 +680,9 @@ type
   class function HeapInc.IsFixedHeader(h: uint16): boolean;
   begin
     { See the comment on CommonHeader. }
-  {$if defined(ENDIAN_LITTLE)}
+  {$if defined(CPUAARCH64)}
+    result := h and (1 shl 15) <> 0; { A single “branch if bit is clear” instruction. }
+  {$elseif defined(ENDIAN_LITTLE)}
     result := int16(h) < 0; { Logically “h and (1 shl 15) <> 0”, but int16(h) < 0 saves 2 code bytes on x86 when h comes from a register. }
   {$elseif defined(ENDIAN_BIG)}
     result := h and 1 = 0;
@@ -2466,7 +2476,11 @@ begin
   result.TotalAddrSpace   := fhs.CurrHeapSize;
 end;
 
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+function SysGetMemGeneric(size : ptruint):pointer;
+{$else}
 function SysGetMem(size : ptruint):pointer;
+{$endif}
 var
   ts: HeapInc.pThreadState;
 begin
@@ -2487,6 +2501,46 @@ begin
     result := ts^.AllocHuge(size);
 end;
 
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+{ See HeapInc.ThreadState.AllocFixed.
+  The nested ifs and the single use of result avoid a stack frame and its registers. }
+function SysGetMem(size : ptruint):pointer;
+var
+  ts: HeapInc.pThreadState;
+  arena: HeapInc.pFixedArena;
+  chunk: HeapInc.pFreeChunk;
+  chunkSize: SizeUint;
+  usedSizeMinus1: int32;
+begin
+  ts := HeapInc.singleTs;
+  if Assigned(ts) then
+    if size <= HeapInc.MaxFixedChunkSize - HeapInc.CommonHeaderSize then
+    begin
+      arena := ts^.partialArenas[HeapInc.SizeMinus1ToIndex(size + (HeapInc.CommonHeaderSize - 1))];
+      if Assigned(arena) then
+      begin
+        usedSizeMinus1 := int32(arena^.usedSizeMinus1);
+        if usedSizeMinus1 < int32(arena^.almostFullThreshold) then { Arena will not become full. }
+        begin
+          chunkSize := arena^.chunkSize;
+          inc(ts^.used, chunkSize);
+          arena^.usedSizeMinus1 := uint32(usedSizeMinus1 + int32(chunkSize));
+          chunk := arena^.firstFreeChunk;
+          if Assigned(chunk) then
+          begin
+            arena^.firstFreeChunk := chunk^.next;
+            exit(chunk);
+          end;
+          chunk := pointer(arena) + (HeapInc.FixedArenaDataOffset + HeapInc.CommonHeaderSize + 1) + SizeInt(usedSizeMinus1);
+          HeapInc.pCommonHeader(pointer(chunk) - HeapInc.CommonHeaderSize)^.h := uint16(uint32(-usedSizeMinus1 - (1 + 2 * HeapInc.FixedChunkOffsetDivisor)) div HeapInc.FixedChunkOffsetDivisor);
+          exit(chunk);
+        end;
+      end;
+    end;
+  exit(SysGetMemGeneric(size));
+end;
+{$endif HEAP_SINGLE_THREAD_PATH}
+
 function SysTryGetMem(size : ptruint):pointer;
 var
   ts: HeapInc.pThreadState;
@@ -2499,7 +2553,11 @@ begin
   ts^.failQuietly := wasQuiet;
 end;
 
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+function SysFreeMemGeneric(p: pointer): ptruint;
+{$else}
 function SysFreeMem(p: pointer): ptruint;
+{$endif}
 var
   ts: HeapInc.pThreadState;
   h: SizeInt;
@@ -2525,6 +2583,40 @@ begin
   else
     result := 0;
 end;
+
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+{ See HeapInc.ThreadState.FreeFixed. }
+function SysFreeMem(p: pointer): ptruint;
+var
+  ts: HeapInc.pThreadState;
+  arena: HeapInc.pFixedArena;
+  h: SizeInt;
+  chunkSize: SizeUint;
+  usedSizeMinus1: uint32;
+begin
+  ts := HeapInc.singleTs;
+  if Assigned(ts) then
+    if Assigned(p) then
+    begin
+      h := int16(HeapInc.pCommonHeader(p - HeapInc.CommonHeaderSize)^.h);
+      if HeapInc.IsFixedHeader(uint16(h)) then
+      begin
+        arena := p - (HeapInc.FixedArenaDataOffset + HeapInc.CommonHeaderSize - 2 * HeapInc.FixedChunkOffsetDivisor) + h * HeapInc.FixedChunkOffsetDivisor;
+        chunkSize := arena^.chunkSize;
+        usedSizeMinus1 := arena^.usedSizeMinus1 - uint32(chunkSize);
+        if usedSizeMinus1 < arena^.almostFullThreshold then { Arena was not full and does not become empty. }
+        begin
+          arena^.usedSizeMinus1 := usedSizeMinus1;
+          HeapInc.pFreeChunk(p)^.next := arena^.firstFreeChunk;
+          arena^.firstFreeChunk := p;
+          dec(ts^.used, chunkSize);
+          exit(chunkSize - HeapInc.CommonHeaderSize);
+        end;
+      end;
+    end;
+  exit(SysFreeMemGeneric(p));
+end;
+{$endif HEAP_SINGLE_THREAD_PATH}
 
 function SysMemSize(p: pointer): ptruint;
 begin
@@ -2738,10 +2830,16 @@ procedure InitHeap; public name '_FPC_InitHeap';
 begin
   { we cannot initialize the locks here yet, thread support is
     not loaded yet }
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+  HeapInc.singleTs := @HeapInc.thisTs;
+{$endif}
 end;
 
 procedure RelocateHeap;
 begin
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+  HeapInc.singleTs := nil;
+{$endif}
 {$ifdef FPC_HAS_FEATURE_THREADING}
   if HeapInc.gs.lockUse <> 0 then
     exit;
@@ -2764,6 +2862,9 @@ begin
   { Do not try to do anything if the heap manager already reported an error }
   if (errorcode=203) or (errorcode=204) then
     exit;
+{$ifdef HEAP_SINGLE_THREAD_PATH}
+  HeapInc.singleTs := nil;
+{$endif}
 {$ifdef FPC_HAS_FEATURE_THREADING}
   HeapInc.thisTs.Orphan;
   if (HeapInc.gs.lockUse > 0) and ({$ifdef VER3_2} InterlockedDecrement {$else} AtomicDecrement {$endif} (HeapInc.gs.lockUse) = 0) then
