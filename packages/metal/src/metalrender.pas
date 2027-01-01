@@ -34,6 +34,11 @@
   Width and Height are in pixels, which can be smaller, and change with the
   window. The Escape key closes it.
 
+  Creating a renderer masks all floating point exceptions in this thread, because
+  Apple's libraries would stop the program otherwise: a division by zero gives
+  infinity from then on. Another thread that uses the renderer or the unit metal
+  has to do the same, see SetExceptionMask.
+
   How it works: DrawMesh and DrawInstances only collect. EndFrame sends one draw
   call for all objects that have the mesh, the texture and the visible sides in
   common. Up to three frames are in work at the same time; each has its own
@@ -79,7 +84,7 @@ type
     end;
     { What the graphics chip has of a mesh or texture }
     TCopy = class
-      Version : Int64;
+      Version : QWord;
       LastFrame : Int64;
       { corners and then indices }
       Buffer : MTLBufferProtocol;
@@ -95,7 +100,7 @@ type
       Items : array of TCopy;
       Count : Integer;
       Last : TCopy;
-      function Find(Version : Int64;out Position : Integer) : TCopy;
+      function Find(Version : QWord;out Position : Integer) : TCopy;
       procedure Insert(Position : Integer;Copy : TCopy);
       procedure Clean(OldestFrame : Int64);
     end;
@@ -150,7 +155,6 @@ type
     function GetDeviceName : String;
     procedure FitToWindow;
     procedure WaitFor(Nr : Integer);
-    procedure NeedFrame;
     function MeshCopy(Mesh : TSoftMesh) : TCopy;
     function TextureCopy(Texture : TSoftTexture) : MTLTextureProtocol;
     function Allocate(Count : Integer;out Draw : TDraw) : PRenderInstance;
@@ -169,7 +173,7 @@ type
     procedure DrawMesh(Mesh : TSoftMesh;const Model : Tmatrix4_single;const Material : TSoftMaterial);override;
     function AllocInstances(Count : Integer) : PRenderInstance;override;
     procedure DrawInstances(Mesh : TSoftMesh;Instances : PRenderInstance;Count : Integer;
-      Texture : TSoftTexture;TwoSided : Boolean);override;
+      Texture : TSoftTexture = nil;TwoSided : Boolean = False);override;
     procedure EndFrame;override;
     { Waits until the graphics chip has finished everything }
     procedure Finish;
@@ -289,7 +293,7 @@ begin
 end;
 
 
-function TMetalRenderer.TCopies.Find(Version : Int64;out Position : Integer) : TCopy;
+function TMetalRenderer.TCopies.Find(Version : QWord;out Position : Integer) : TCopy;
 var
   L,H,M : Integer;
 begin
@@ -451,6 +455,8 @@ var
   Sampler : MTLSamplerDescriptor;
   Texture : MTLTextureDescriptor;
 begin
+  { Apple's libraries calculate with infinities and other special numbers }
+  SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,exUnderflow,exPrecision]);
   FSamples:=1;
   Pool:=NSAutoreleasePool.alloc.init;
   try
@@ -470,7 +476,8 @@ begin
     Sampler:=MTLSamplerDescriptor.alloc.init.autorelease;
     Sampler.setMinFilter(MTLSamplerMinMagFilterLinear);
     Sampler.setMagFilter(MTLSamplerMinMagFilterLinear);
-    Sampler.setMipFilter(MTLSamplerMipFilterLinear);
+    { like softrender }
+    Sampler.setMipFilter(MTLSamplerMipFilterNearest);
     Sampler.setSAddressMode(MTLSamplerAddressModeRepeat);
     Sampler.setTAddressMode(MTLSamplerAddressModeRepeat);
     FSampler:=FDevice.newSamplerStateWithDescriptor(Sampler);
@@ -579,7 +586,7 @@ var
   Pool : NSAutoreleasePool;
   Style : NSUInteger;
 begin
-  inherited CreateWindow(Title,AWidth,AHeight);
+  inherited Create(AWidth,AHeight);
   Start;
   Pool:=NSAutoreleasePool.alloc.init;
   try
@@ -749,13 +756,6 @@ end;
 { ---------------------------------------------------------------------
   Drawing
   ---------------------------------------------------------------------}
-
-procedure TMetalRenderer.NeedFrame;
-begin
-  if not FInFrame then
-    raise EMetalRender.Create('BeginFrame is missing');
-end;
-
 
 procedure TMetalRenderer.WaitFor(Nr : Integer);
 var
@@ -1052,14 +1052,14 @@ begin
 
     for I:=0 to 3 do
       for J:=0 to 3 do
-        Data.View[I*4+J]:=FView.data[J,I];
-    Data.LightX:=FView.data[0,0]*FLight.data[0]+FView.data[0,1]*FLight.data[1]+FView.data[0,2]*FLight.data[2];
-    Data.LightY:=FView.data[1,0]*FLight.data[0]+FView.data[1,1]*FLight.data[1]+FView.data[1,2]*FLight.data[2];
-    Data.LightZ:=FView.data[2,0]*FLight.data[0]+FView.data[2,1]*FLight.data[1]+FView.data[2,2]*FLight.data[2];
-    Data.Ambient:=FAmbient;
-    Data.ScaleY:=Cos(FFieldOfView/2)/Sin(FFieldOfView/2);
+        Data.View[I*4+J]:=View.data[J,I];
+    Data.LightX:=View.data[0,0]*Light.data[0]+View.data[0,1]*Light.data[1]+View.data[0,2]*Light.data[2];
+    Data.LightY:=View.data[1,0]*Light.data[0]+View.data[1,1]*Light.data[1]+View.data[1,2]*Light.data[2];
+    Data.LightZ:=View.data[2,0]*Light.data[0]+View.data[2,1]*Light.data[1]+View.data[2,2]*Light.data[2];
+    Data.Ambient:=Ambient;
+    Data.ScaleY:=Cos(FieldOfView/2)/Sin(FieldOfView/2);
     Data.ScaleX:=Data.ScaleY*FHeight/FWidth;
-    Data.NearPlane:=FNearPlane;
+    Data.NearPlane:=Self.NearPlane;
     Data.Unused:=0;
 
     Commands:=FQueue.commandBuffer;

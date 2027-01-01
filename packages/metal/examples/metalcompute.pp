@@ -14,7 +14,7 @@ program metalcompute;
 {$pointermath on}
 
 uses
-  cthreads, SysUtils, CocoaAll, metal;
+  cthreads, SysUtils, Math, CocoaAll, metal;
 
 const
   Number = 1000000;
@@ -44,6 +44,8 @@ var
   Data : PSingle;
   I,Wrong : Integer;
 begin
+  { Apple's libraries calculate with infinities and other special numbers }
+  SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,exUnderflow,exPrecision]);
   Pool:=NSAutoreleasePool.alloc.init;
   Device:=MTLCreateSystemDefaultDevice;
   if Device=nil then
