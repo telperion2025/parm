@@ -5,7 +5,7 @@ Only works on a Mac with Xcode or its command line tools:
 
     python3 readheaders.py metal.json
 
-makepas.py turns the result into ../src/metalh.inc.
+makepas.py turns the result into ../src/metal.pas.
 """
 import json
 import subprocess
@@ -40,7 +40,8 @@ def trim(node):
             if "desugaredQualType" in t:
                 out[key + "Plain"] = t["desugaredQualType"]
     for key in ("super", "interface", "referencedDecl"):
-        if key in node:
+        # a class that is only announced has a super without a name
+        if "name" in node.get(key, {}):
             out[key] = node[key]["name"]
     if "protocols" in node:
         out["protocols"] = [p["name"] for p in node["protocols"]]
