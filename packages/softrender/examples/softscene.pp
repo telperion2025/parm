@@ -1,5 +1,5 @@
 {
-    The scene of the softrender examples: some shapes that turn above a tiled
+    The scene of the examples for the renderers: some shapes that turn above a tiled
     floor. This file is in the public domain.
 }
 unit softscene;
@@ -18,13 +18,13 @@ type
     FTiles,FBricks : TSoftTexture;
   protected
     { the benchmark tests/bench/parm/render3d.pas overrides this }
-    procedure DrawMesh(Renderer : TSoftRenderer;Mesh : TSoftMesh;const Model : Tmatrix4_single;
+    procedure DrawMesh(Renderer : TRenderer3D;Mesh : TSoftMesh;const Model : Tmatrix4_single;
       const Material : TSoftMaterial);virtual;
   public
     constructor Create;
     destructor Destroy;override;
     { Between BeginFrame and EndFrame; Time in seconds }
-    procedure Draw(Renderer : TSoftRenderer;Time : Double);
+    procedure Draw(Renderer : TRenderer3D;Time : Double);
   end;
 
 implementation
@@ -77,14 +77,14 @@ begin
 end;
 
 
-procedure TScene.DrawMesh(Renderer : TSoftRenderer;Mesh : TSoftMesh;const Model : Tmatrix4_single;
+procedure TScene.DrawMesh(Renderer : TRenderer3D;Mesh : TSoftMesh;const Model : Tmatrix4_single;
   const Material : TSoftMaterial);
 begin
   Renderer.DrawMesh(Mesh,Model,Material);
 end;
 
 
-procedure TScene.Draw(Renderer : TSoftRenderer;Time : Double);
+procedure TScene.Draw(Renderer : TRenderer3D;Time : Double);
 const
   Number = 8;
 var

@@ -309,6 +309,63 @@ begin
     end;
 end;
 
+
+procedure TestInstances;
+const
+  Count = 7;
+var
+  Mesh : TSoftMesh;
+  Texture : TSoftTexture;
+  Expected : array of LongWord;
+  Instances : PRenderInstance;
+  Old : QWord;
+  I : Integer;
+
+  function Place(Nr : Integer) : Tmatrix4_single;
+  begin
+    Result:=Translation(Nr-3,0.1*Nr,-5)*RotationX(Nr)*RotationY(1);
+  end;
+
+begin
+  Mesh:=TSoftMesh.CreateBox(0.8,0.7,0.6);
+  Texture:=TSoftTexture.Create(8,2);
+  Check(Mesh.Version<>Texture.Version,'different versions');
+  Check(Mesh.Version=Mesh.Version,'version without a change');
+  Old:=Mesh.Version;
+  Mesh.CalculateNormals;
+  Check(Mesh.Version<>Old,'version of a changed mesh');
+  Old:=Texture.Version;
+  for I:=0 to 15 do
+    Texture[I and 7,I shr 3]:=$010101*I;
+  Texture.Update;
+  Check(Texture.Version<>Old,'version of a changed texture');
+  Check((Texture.LevelCount=4) and (Texture.LevelPixels[0][9]=$090909) and
+    (Texture.LevelPixels[1][1]=$070707),'levels');
+  R.BeginFrame(Background);
+  for I:=0 to Count-1 do
+    R.DrawMesh(Mesh,Place(I),Material(1,I/Count,0.5,0.25,Texture));
+  R.EndFrame;
+  SetLength(Expected,Width*Height);
+  Move(R.Pixels^,Expected[0],Width*Height*4);
+  Check(CountPixels(Background)<Width*Height*19 div 20,'instances are visible');
+  R.BeginFrame(Background);
+  Instances:=R.AllocInstances(Count);
+  for I:=0 to Count-1 do
+    with Instances[I] do
+      begin
+        SetModel(Place(I));
+        Red:=1;
+        Green:=I/Count;
+        Blue:=0.5;
+        Specular:=0.25;
+      end;
+  R.DrawInstances(Mesh,Instances,Count,Texture);
+  R.EndFrame;
+  Check(CompareMem(R.Pixels,@Expected[0],Width*Height*4),'same picture with instances');
+  Texture.Free;
+  Mesh.Free;
+end;
+
 begin
   RandSeed:=1;
   R:=TSoftRenderer.Create(Width,Height);
@@ -322,5 +379,6 @@ begin
   TestTexture;
   TestThreads;
   TestShapes;
+  TestInstances;
   R.Free;
 end.

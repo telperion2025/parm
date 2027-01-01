@@ -1,0 +1,104 @@
+{
+    This file is part of the Free Component Library.
+    Copyright (c) 2027 by the PARMA developers
+
+    Apple's Metal, for macOS.
+
+    See the file COPYING.FPC, included in this distribution,
+    for details about the copyright.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+ **********************************************************************}
+{
+  Generated from the headers of the macOS @SDK@ SDK by utils/readheaders.py and
+  utils/makepas.py: change those instead of this file.
+
+  The names follow the unit CocoaAll:
+
+    - the protocol MTLDevice is MTLDeviceProtocol
+    - newBufferWithLength:options: is newBufferWithLength_options
+    - the property label is the function label_ (label is a reserved word) and
+      the procedure setLabel
+    - a pointer to MTLSize is MTLSizePtr
+    - blocks are references to a procedure or function (modeswitch cblocks)
+
+  Objects are not released automatically. As in Objective-C, the program owns
+  what it got from a method whose name begins with new, alloc or copy, and calls
+  release for it. All others belong to the autorelease pool.
+
+  Metal calculates with infinities and the like, which the run-time library
+  reports as errors. Every thread that calls Metal must mask these exceptions
+  first, as the unit metalrender does (SetExceptionMask is in the unit math):
+
+    SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,
+      exUnderflow,exPrecision]);
+
+  A program that uses newer functions than the Mac has must check first, for
+  example with respondsToSelector or supportsFamily.
+}
+{$IFNDEF FPC_DOTTEDUNITS}
+unit metal;
+{$ENDIF FPC_DOTTEDUNITS}
+
+{$mode delphi}
+{$modeswitch objectivec1}
+{$modeswitch cvar}
+{$modeswitch cblocks}
+{$packrecords c}
+
+interface
+
+{$linkframework Metal}
+{$linkframework QuartzCore}
+
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  System.CTypes, MacOsApi.MacOSAll, Api.Cocoa.CocoaAll;
+{$ELSE FPC_DOTTEDUNITS}
+uses
+  ctypes, MacOSAll, CocoaAll;
+{$ENDIF FPC_DOTTEDUNITS}
+
+type
+  dispatch_queue_t = pointer;
+  dispatch_data_t = pointer;
+  dispatch_block_t = reference to procedure; cdecl; cblock;
+
+@SIMPLE@
+
+@ENUMS@
+
+type
+@RECORDS@
+
+const
+@CONSTANTS@
+
+type
+@FORWARD@
+
+@POINTERS@
+
+@ALIASES@
+
+@BLOCKS@
+
+@BODIES@
+
+@FUNCTIONS@
+
+var
+@VARIABLES@
+
+{$define INTERFACE}
+{$i metalinline.inc}
+{$undef INTERFACE}
+
+implementation
+
+{$i metalinline.inc}
+
+end.
