@@ -37,8 +37,8 @@
         inc(t);
       end;
 
-  The assignment takes no time, and the next load doesn't have to wait for the
-  addition. The same is done if the condition is at the end of the loop.
+  The next load doesn't have to wait for the addition. The peephole optimizer
+  lets it use t, so that it doesn't wait for the assignment either. The same is done if the condition is at the end of the loop.
 }
 unit optsearch;
 
@@ -140,7 +140,7 @@ unit optsearch;
     function changeloop(var n: tnode; arg: pointer): foreachnoderesult;
       var
         loop: twhilerepeatnode;
-        step, counter, hp: tnode;
+        start, step, counter, hp: tnode;
         info: tconditioninfo;
         temp: ttempcreatenode;
         block, body: tblocknode;
@@ -161,9 +161,13 @@ unit optsearch;
 
       begin
         result:=fen_false;
-        if n.nodetype<>whilerepeatn then
+        start:=n;
+        { a while loop has usually been changed into "if c then repeat .. until not(c)" }
+        if (n.nodetype=ifn) and not assigned(tifnode(n).t1) then
+          start:=single_statement(tifnode(n).right);
+        if not assigned(start) or (start.nodetype<>whilerepeatn) then
           exit;
-        loop:=twhilerepeatnode(n);
+        loop:=twhilerepeatnode(start);
         step:=single_statement(loop.right);
         if not assigned(step) or
            (step.nodetype<>inlinen) or
@@ -189,8 +193,12 @@ unit optsearch;
         info.possible:=true;
         info.found:=false;
         foreachnodestatic(pm_postprocess,loop.left,@checkcondition,@info);
-        if not info.possible or
-           not info.found then
+        if not info.found then
+          exit;
+        { the first index is calculated before the first check }
+        if n.nodetype=ifn then
+          foreachnodestatic(pm_postprocess,tifnode(n).left,@checkcondition,@info);
+        if not info.possible then
           exit;
 
         storefilepos:=current_filepos;
@@ -211,8 +219,9 @@ unit optsearch;
         loop.right.free;
         loop.right:=body;
 
-        addstatement(statements,loop);
+        addstatement(statements,n);
         addstatement(statements,ctempdeletenode.create(temp));
+        exclude(n.transientflags,tnf_pass1_done);
         n:=block;
         exclude(loop.transientflags,tnf_pass1_done);
         do_firstpass(n);
