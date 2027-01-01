@@ -33,13 +33,14 @@ unit opttail;
   implementation
 
     uses
-      globtype,globals,constexp,
+      globtype,globals,constexp,cclasses,
       symconst,symbase,symtype,symsym,
       defcmp,defutil,
       nutils,nbas,nflw,ncal,nld,ncnv,nmem,nadd,ncon,ninl,compinnr,
       pass_1,
       procinfo,
-      paramgr;
+      paramgr,
+      optreturn;
 
     { A function that adds something to the result of the recursive call
 
@@ -185,6 +186,21 @@ unit opttail;
         n:=block;
         do_firstpass(n);
         result:=fen_norecurse_true;
+      end;
+
+
+    { n assigns a value to the result: add the sum to it }
+    procedure add_to_return(var n: tnode; const acc: taccumulator);
+      var
+        oldnode: tassignmentnode;
+      begin
+        oldnode:=tassignmentnode(n);
+        n:=accumulate(acc,
+          cloadnode.create(acc.funcretsym,acc.funcretsym.owner),
+          tabstractvarsym(acc.funcretsym).vardef,
+          oldnode.right);
+        oldnode.right:=nil;
+        oldnode.free;
       end;
 
 
@@ -529,6 +545,8 @@ unit opttail;
         oldnodes : tnode;
         i : longint;
         labelsym : tlabelsym;
+        returns : tfplist;
+        addatreturns : boolean;
       begin
         { a routine's capturer is allocated and populated with captured
           parameters once at routine entry (before the label we would jump to),
@@ -628,7 +646,15 @@ unit opttail;
             n:=internalstatements(s);
             if assigned(acc.temp) then
               begin
-                foreachnodestatic(pm_postprocess,oldnodes,@add_before_exit,@acc);
+                { add the sum where the result is set, if nothing is done afterwards }
+                returns:=tfplist.create;
+                addatreturns:=CollectReturns(oldnodes,acc.funcretsym,returns);
+                if addatreturns then
+                  for i:=0 to returns.count-1 do
+                    add_to_return(pnode(returns[i])^,acc)
+                else
+                  foreachnodestatic(pm_postprocess,oldnodes,@add_before_exit,@acc);
+                returns.free;
                 addstatement(s,acc.temp);
                 addstatement(s,cassignmentnode.create_internal(
                   ctemprefnode.create(acc.temp),
@@ -638,10 +664,11 @@ unit opttail;
             addstatement(s,oldnodes);
             if assigned(acc.temp) then
               begin
-                addstatement(s,accumulate(acc,
-                  cloadnode.create(acc.funcretsym,acc.funcretsym.owner),
-                  tabstractvarsym(acc.funcretsym).vardef,
-                  cloadnode.create(acc.funcretsym,acc.funcretsym.owner)));
+                if not addatreturns then
+                  addstatement(s,accumulate(acc,
+                    cloadnode.create(acc.funcretsym,acc.funcretsym.owner),
+                    tabstractvarsym(acc.funcretsym).vardef,
+                    cloadnode.create(acc.funcretsym,acc.funcretsym.owner)));
                 addstatement(s,ctempdeletenode.create_normal_temp(acc.temp));
                 do_firstpass(n);
               end;

@@ -171,7 +171,7 @@ implementation
        opttree,
        opttail,
        optcse,
-       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optinvexpr,optsearch,optassoc,
+       optloop,optscalar,optvect,optpair,optregvar,optloopinv,optinvexpr,optsearch,optreturn,optassoc,
        optconstprop,
        optdeadstore,
        optloadmodifystore,
@@ -926,7 +926,9 @@ implementation
         with tstatementnode(tblocknode(bodyexitcode).statements) do
           if (statement.nodetype<>nothingn) or assigned(next) then
             { Indicate that the extra code is executed after the exit statement }
-            include(flowcontrol,fc_no_direct_exit);
+            include(flowcontrol,fc_no_direct_exit)
+          else
+            ReturnDirectly(code);
 
         { Generate procedure by combining init+body+final,
           depending on the implicit finally we need to add
@@ -2303,6 +2305,8 @@ implementation
               for assembler routines when they didn't reference the result
               variable }
             hlcg.gen_load_return_value(templist);
+            if assigned(CurrReturnLabel) then
+              hlcg.a_label(templist,CurrReturnLabel);
             aktproccode.concatlist(templist);
 
             { Already reserve all registers for stack checking code and
