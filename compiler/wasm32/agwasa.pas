@@ -238,7 +238,7 @@ implementation
     procedure TWasaTextAssembler.WriteInstruction(hp: tai);
     var
       cpu : taicpu;
-      i   : integer;
+      i,j : integer;
       isprm : boolean;
     begin
       //writer.AsmWriteLn('instr');
@@ -281,7 +281,15 @@ implementation
             begin
               writer.AsmWrite(#9);
 
-              if (cpu.opcode in AsmOp_LoadStore) and (cpu.oper[i]^.typ = top_ref) then
+              if is_simd_op(cpu.opcode) and (simdops[cpu.opcode].imm=si_const) and (i=0) then
+                writer.AsmWrite('i64x2 ');
+              if is_simd_op(cpu.opcode) and (simdops[cpu.opcode].imm=si_shuffle) then
+                for j:=0 to 7 do
+                  writer.AsmWrite(tostr(byte(qword(cpu.oper[i]^.val) shr (j*8)))+' ')
+              else if is_simd_op(cpu.opcode) and (simdops[cpu.opcode].imm in [si_mem,si_memlane]) and (i=0) and
+                 (cpu.oper[i]^.typ=top_ref) then
+                writer.AsmWrite('offset='+tostr(cpu.oper[i]^.ref^.offset))
+              else if (cpu.opcode in AsmOp_LoadStore) and (cpu.oper[i]^.typ = top_ref) then
                 writer.AsmWrite('offset='+tostr( cpu.oper[i]^.ref^.offset))
               else
                 writer.AsmWrite(getopstr(cpu.oper[i]^));

@@ -687,7 +687,7 @@ Const
         cputype : cpu_none;
         optimizecputype : cpu_none;
         asmcputype : cpu_none;
-        fputype : fpu_standard;
+        fputype : fpu_simd128;
   {$endif wasm}
   {$ifdef loongarch64}
         cputype : cpu_3a;

@@ -161,6 +161,8 @@ uses
          constructor op_reg(op : tasmop;_op1 : tregister);
          constructor op_const(op : tasmop;_op1 : aint);
          constructor op_ref(op : tasmop;const _op1 : treference);
+         { SIMD instructions; also for offset and lane }
+         constructor op_const_const(op : tasmop;_op1,_op2 : tcgint);
          constructor op_sym(op : tasmop;_op1 : tasmsymbol);
 
          constructor op_sym_const(op : tasmop;_op1 : tasmsymbol;_op2 : aint);
@@ -675,6 +677,18 @@ uses
       begin
         if FEndFunctionReached then
           internalerror(2024022602);
+        if is_simd_op(a.opcode) then
+          begin
+            with simdops[a.opcode] do
+              begin
+                for n:=high(args) downto 0 do
+                  if args[n]<>wbt_Unknown then
+                    PopVal(args[n]);
+                if res<>wbt_Unknown then
+                  PushVal(res);
+              end;
+            exit;
+          end;
         case a.opcode of
           a_nop:
             ;
@@ -2077,6 +2091,15 @@ uses
       end;
 
 
+    constructor taicpu.op_const_const(op : tasmop;_op1,_op2 : tcgint);
+      begin
+        create(op);
+        ops:=2;
+        loadconst(0,_op1);
+        loadconst(1,_op2);
+      end;
+
+
     constructor taicpu.op_sym(op : tasmop;_op1 : tasmsymbol);
       begin
         create(op);
@@ -2217,6 +2240,30 @@ uses
         result:=0;
         { Save the old offset and set the new offset }
         InsOffset:=ObjData.CurrObjSec.Size;
+        if is_simd_op(opcode) then
+          begin
+            { the codes from 128 on need 2 bytes }
+            result:=2+ord(simdops[opcode].code>=128);
+            if simdops[opcode].imm in [si_mem,si_memlane] then
+              begin
+                inc(result);
+                if (oper[0]^.typ=top_ref) and assigned(oper[0]^.ref^.symbol) then
+                  inc(result,5)
+                else if oper[0]^.typ=top_ref then
+                  inc(result,UlebSize(oper[0]^.ref^.offset))
+                else
+                  inc(result,UlebSize(oper[0]^.val));
+              end;
+            case simdops[opcode].imm of
+              si_lane,si_memlane:
+                inc(result);
+              si_const,si_shuffle:
+                inc(result,16);
+              else
+                ;
+            end;
+            exit;
+          end;
         case opcode of
           a_unreachable,
           a_nop,
@@ -2866,12 +2913,73 @@ uses
             until v=0;
           end;
 
+        procedure WriteSimd;
+          var
+            i,j: longint;
+            v: qword;
+          begin
+            WriteByte($FD);
+            WriteUleb(simdops[opcode].code);
+            case simdops[opcode].imm of
+              si_none:
+                if ops<>0 then
+                  internalerror(2027010101);
+              si_lane:
+                WriteByte(byte(oper[0]^.val));
+              si_mem,
+              si_memlane:
+                begin
+                  if ops<>1+ord(simdops[opcode].imm=si_memlane) then
+                    internalerror(2027010102);
+                  WriteUleb(simdops[opcode].align);
+                  with oper[0]^ do
+                    case typ of
+                      top_ref:
+                        if assigned(ref^.symbol) then
+                          objdata.writeReloc(ref^.offset,5,ObjData.symbolref(ref^.symbol),RELOC_MEMORY_ADDR_LEB)
+                        else
+                          begin
+                            if (ref^.base<>NR_NO) or (ref^.index<>NR_NO) then
+                              internalerror(2027010103);
+                            WriteUleb(ref^.offset);
+                          end;
+                      top_const:
+                        WriteUleb(val);
+                      else
+                        internalerror(2027010104);
+                    end;
+                  if ops=2 then
+                    WriteByte(byte(oper[1]^.val));
+                end;
+              si_const,
+              si_shuffle:
+                begin
+                  if ops<>2 then
+                    internalerror(2027010105);
+                  for i:=0 to 1 do
+                    begin
+                      v:=qword(oper[i]^.val);
+                      for j:=0 to 7 do
+                        begin
+                          WriteByte(byte(v));
+                          v:=v shr 8;
+                        end;
+                    end;
+                end;
+            end;
+          end;
+
       var
         hp: taicpu;
       begin
         { safety check }
         if objdata.currobjsec.size<>longword(insoffset) then
           internalerror(200130121);
+        if is_simd_op(opcode) then
+          begin
+            WriteSimd;
+            exit;
+          end;
         case opcode of
           a_unreachable:
             WriteByte($00);

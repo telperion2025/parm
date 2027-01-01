@@ -68,11 +68,12 @@ unit optvect;
 
     const
       { vector registers of 16 bytes a plan may use }
-{$ifdef x86_64}
+{$if defined(x86_64) or defined(wasm)}
+      { WebAssembly code mostly runs on processors with 16 or 32 registers }
       vec_max_regs = 12;
-{$else x86_64}
+{$else defined(x86_64) or defined(wasm)}
       vec_max_regs = 24;
-{$endif x86_64}
+{$endif defined(x86_64) or defined(wasm)}
       vec_max_regs_per_value = 16;
 
     type
@@ -2145,9 +2146,9 @@ unit optvect;
               else
                 exit(newvalue(vo_min,size,f,t,-1,0,m.signed));
           end;
-{$ifdef x86_64}
+{$if defined(x86_64) or defined(wasm)}
         { Without FASTMATH, NaNs and signed zeros matter: if the comparison is false, the result is f.
-          That is how MINPS and MAXPS work, if f is the second operand and the operands are compared
+          That is how MINPS and MAXPS (and pmin and pmax of WebAssembly with exchanged operands) work, if f is the second operand and the operands are compared
           in the same way. They also raise the same exceptions as the comparison. }
         if (m.size=size) and isfloat and (m.op=vo_fcmpgt) then
           begin
@@ -2156,7 +2157,7 @@ unit optvect;
             if (t=m.b) and (f=m.a) then
               exit(newvalue(vo_fmin,size,t,f));
           end;
-{$endif x86_64}
+{$endif defined(x86_64) or defined(wasm)}
         mask:=resize(mask,true,size);
         if failed then
           exit;

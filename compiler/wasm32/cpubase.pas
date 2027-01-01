@@ -129,8 +129,9 @@ uses
       a_i64_atomic_rmw8_cmpxchg_u, a_i64_atomic_rmw16_cmpxchg_u, a_i64_atomic_rmw32_cmpxchg_u,
       a_i64_atomic_rmw_cmpxchg,
       // atomic memory accesses - wait and notify operators
-      a_memory_atomic_wait32, a_memory_atomic_wait64, a_memory_atomic_notify, a_atomic_fence
-      );
+      a_memory_atomic_wait32, a_memory_atomic_wait64, a_memory_atomic_notify, a_atomic_fence,
+      // 128-bit SIMD
+      {$i simdop.inc}      );
 
       TWasmBasicType = (
         wbt_Unknown,
@@ -182,6 +183,10 @@ uses
 
       {# First value of opcode enumeration }
       firstop = low(tasmop);
+      { 128-bit SIMD instructions }
+      firstsimdop = a_v128_load;
+      lastsimdop = a_f64x2_convert_low_i32x4_u;
+
       {# Last value of opcode enumeration  }
       lastop  = high(tasmop);
 
@@ -208,6 +213,37 @@ uses
 {*****************************************************************************
                                   Registers
 *****************************************************************************}
+
+    type
+      { what is part of a SIMD instruction }
+      tsimdimmediate = (si_none,
+        { offset }
+        si_mem,
+        { offset and number of a lane }
+        si_memlane,
+        { number of a lane }
+        si_lane,
+        { two constants with 64 bits each, the lower half first }
+        si_const,
+        { two constants with 64 bits each, whose bytes are the 16 numbers of lanes }
+        si_shuffle
+      );
+
+      tsimdopinfo = record
+        code : byte;
+        imm : tsimdimmediate;
+        { logarithm of the alignment for loads and stores }
+        align : byte;
+        { what is taken from the evaluation stack, the first one is the lowest one }
+        args : array[0..2] of TWasmBasicType;
+        { what is put there }
+        res : TWasmBasicType;
+      end;
+
+    const
+      simdops : array[firstsimdop..lastsimdop] of tsimdopinfo = (
+{$i simdtab.inc}
+      );
 
     type
       { Number of registers used for indexing in tables }
@@ -417,6 +453,7 @@ uses
     function decode_wasm_basic_type(b: Byte; out wbt: TWasmBasicType): Boolean;
 
     function is_atomic_op(op: TAsmOp): boolean;
+    function is_simd_op(op: TAsmOp): boolean; {$ifdef USEINLINE}inline;{$endif USEINLINE}
 
 implementation
 
@@ -499,6 +536,8 @@ uses
 
     function natural_alignment_for_load_store(op: TAsmOp): shortint;
       begin
+        if is_simd_op(op) then
+          exit(simdops[op].align);
         case op of
           a_i32_load8_s,
           a_i32_load8_u,
@@ -647,6 +686,11 @@ uses
               wbt:=default(TWasmBasicType);
             end;
         end;
+      end;
+
+    function is_simd_op(op: TAsmOp): boolean; {$ifdef USEINLINE}inline;{$endif USEINLINE}
+      begin
+        result:=op>=firstsimdop;
       end;
 
     function is_atomic_op(op: TAsmOp): boolean;

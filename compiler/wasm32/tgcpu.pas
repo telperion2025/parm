@@ -84,6 +84,8 @@ unit tgcpu;
          procedure gethltemp(list: TAsmList; def: tdef; forcesize: asizeint; temptype: ttemptype; out ref: treference); override;
          procedure gethltempmanaged(list: TAsmList; def: tdef; temptype: ttemptype; out ref: treference); override;
          procedure ungettemp(list: TAsmList; const ref : treference); override;
+         { a local variable for a vector, released with ungettemp }
+         procedure getvectorlocal(list: TAsmList; out ref: treference);
          procedure allocframepointer(list: TAsmList; out ref: treference);
          procedure allocbasepointer(list: TAsmList; out ref: treference);
          procedure getlocal(list: TAsmList; size: asizeint; alignment, explicitalignment: shortint; def: tdef; sym : tsym; var ref : treference); override;
@@ -266,6 +268,11 @@ unit tgcpu;
           localvars.dealloc(ref.offset)
         else
           inherited;
+      end;
+
+    procedure ttgwasm.getvectorlocal(list: TAsmList; out ref: treference);
+      begin
+        allocLocalVarToRef(wbt_v128,ref);
       end;
 
     procedure ttgwasm.allocframepointer(list: TAsmList; out ref: treference);

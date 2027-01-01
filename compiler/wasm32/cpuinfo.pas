@@ -41,7 +41,9 @@ Type
 
    tfputype =
      (fpu_none,
-      fpu_standard
+      fpu_standard,
+      { 128-bit SIMD, part of WebAssembly since 2021, used for the vectorisation of loops }
+      fpu_simd128
      );
 
    tcontrollertype =
@@ -84,7 +86,8 @@ const
 
    fputypestr : array[tfputype] of string[8] = (
      'NONE',
-     'STANDARD'
+     'STANDARD',
+     'SIMD128'
    );
 
    { Supported optimizations, only used for information }
