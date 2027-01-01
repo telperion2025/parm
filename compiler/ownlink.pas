@@ -1,5 +1,5 @@
 {
-    Links with PARM's own linker (see the folder pasld) instead of calling ld
+    Links with PARMA's own linker (see the folder pasld) instead of calling ld
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by

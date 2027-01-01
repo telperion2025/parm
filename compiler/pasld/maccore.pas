@@ -2,7 +2,7 @@
   (64-bit Mach-O) and archives, knows the symbols, and finds out what is
   needed. linkmac.pas makes the program from that.
 
-  Apple's compilers and PARM say of most object files that they may be cut
+  Apple's compilers and PARMA say of most object files that they may be cut
   into pieces, a new one at every symbol. Such a piece is an atom here. It
   can be left out if nobody needs it, or if another file has the same one. A
   file that says nothing of the kind has one atom for each section.

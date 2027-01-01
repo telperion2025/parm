@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds PARM and packs it for the kind of computer it runs on: a Mac with
+# Builds PARMA and packs it for the kind of computer it runs on: a Mac with
 # Apple silicon, or Linux on ARM64 or x86-64.
 #
 # usage: package.sh BOOTSTRAP_COMPILER WORK [COMMIT]
@@ -50,16 +50,16 @@ commit=$(cat "$clean/COMMIT")
 # -p, because the compiler compares the dates of source files: with new dates it
 # takes its own cgbase.pas for the source of the macOS unit CGBase
 cp -Rp "$clean" "$src"
-version=$(cat "$src/installer/parm/VERSION")
-name=parm-$version-$target
-files=$src/installer/parm
+version=$(cat "$src/installer/parma/VERSION")
+name=parma-$version-$target
+files=$src/installer/parma
 
-# SYS and LLVM: the same settings that parm-setup writes on the user's computer
+# SYS and LLVM: the same settings that parma-setup writes on the user's computer
 mkdir -p "$work/probe/bin" "$work/probe/etc"
-sed '/^if \[ -f "\$HOME/,$d' "$files/parm-setup" > "$work/probe/bin/parm-setup"
-sh "$work/probe/bin/parm-setup"
-llvm=$(grep '^-Clv' "$work/probe/etc/parm-local.cfg")
-sys=$(grep -v '^#\|^-Clv' "$work/probe/etc/parm-local.cfg" | tr '\n' ' ')
+sed '/^if \[ -f "\$HOME/,$d' "$files/parma-setup" > "$work/probe/bin/parma-setup"
+sh "$work/probe/bin/parma-setup"
+llvm=$(grep '^-Clv' "$work/probe/etc/parma-local.cfg")
+sys=$(grep -v '^#\|^-Clv' "$work/probe/etc/parma-local.cfg" | tr '\n' ' ')
 
 # Free Pascal 3.2.2 can't assemble the vector instructions in the run-time
 # library for ARM64. So there it first builds this version's compiler with its
@@ -100,11 +100,15 @@ cp "$new" "$root/bin/"
 for t in fpc fpcres fpcreslipo ppudump ppumove ppufiles ppdep ptop h2pas instantfpc fpcmake delp rstconv data2inc; do
   [ ! -f "$base/bin/$t" ] || cp "$base/bin/$t" "$root/bin/"
 done
+ln -s fpc "$root/bin/parma"
+# the names from when PARMA was called PARM
 ln -s fpc "$root/bin/parm"
-cp "$files/parm-setup" "$root/bin/"
+ln -s parma-setup "$root/bin/parm-setup"
+ln -s parma.json "$root/parm.json"
+cp "$files/parma-setup" "$root/bin/"
 cp -R "$base/lib/fpc/$fpc/units" "$root/lib/fpc/$fpc/"
-cp "$files/fpc.cfg" "$files/parm-user.cfg" "$root/etc/"
-cp "$work/probe/etc/parm-local.cfg" "$root/etc/"
+cp "$files/fpc.cfg" "$files/parma-user.cfg" "$root/etc/"
+cp "$work/probe/etc/parma-local.cfg" "$root/etc/"
 cp -Rp "$clean/rtl" "$clean/packages" "$root/src/"
 cp "$files/install.sh" "$root/"
 cp "$files/GUIDE.md" "$root/doc/"
@@ -112,9 +116,9 @@ cp "$src/compiler/COPYING.txt" "$root/doc/COPYING-compiler.txt"
 cp "$src/rtl/COPYING.txt" "$root/doc/COPYING-libraries.txt"
 cp "$src/rtl/COPYING.FPC" "$root/doc/COPYING-libraries-exception.txt"
 chmod 755 "$root"/bin/* "$root/install.sh"
-cat > "$root/parm.json" <<J
+cat > "$root/parma.json" <<J
 {
-  "name": "PARM",
+  "name": "PARMA",
   "version": "$version",
   "commit": "$commit",
   "fpcVersion": "$fpc",
@@ -134,9 +138,9 @@ else
 fi
 tar -C "$stage" $owner -czf "$work/$name.tar.gz" "$name"
 # the licences ask for the complete source next to a package that is shared
-mv "$clean" "$stage/parm-$version-source"
-tar -C "$stage" $owner -czf "$work/parm-$version-source.tar.gz" "parm-$version-source"
+mv "$clean" "$stage/parma-$version-source"
+tar -C "$stage" $owner -czf "$work/parma-$version-source.tar.gz" "parma-$version-source"
 cd "$work"
-{ shasum -a 256 "$name.tar.gz" "parm-$version-source.tar.gz" 2>/dev/null ||
-  sha256sum "$name.tar.gz" "parm-$version-source.tar.gz"; } | tee SHA256SUMS
-ls -lh "$name.tar.gz" "parm-$version-source.tar.gz"
+{ shasum -a 256 "$name.tar.gz" "parma-$version-source.tar.gz" 2>/dev/null ||
+  sha256sum "$name.tar.gz" "parma-$version-source.tar.gz"; } | tee SHA256SUMS
+ls -lh "$name.tar.gz" "parma-$version-source.tar.gz"
