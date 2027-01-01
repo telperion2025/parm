@@ -38,14 +38,14 @@ type
       Material : TSoftMaterial;
     end;
   protected
-    procedure DrawMesh(Renderer : TSoftRenderer;Mesh : TSoftMesh;const Model : Tmatrix4_single;
+    procedure DrawMesh(Renderer : TRenderer3D;Mesh : TSoftMesh;const Model : Tmatrix4_single;
       const Material : TSoftMaterial);override;
   public
     procedure RecordFrame(Renderer : TSoftRenderer;Time : Double);
   end;
 
 
-procedure TBenchScene.DrawMesh(Renderer : TSoftRenderer;Mesh : TSoftMesh;const Model : Tmatrix4_single;
+procedure TBenchScene.DrawMesh(Renderer : TRenderer3D;Mesh : TSoftMesh;const Model : Tmatrix4_single;
   const Material : TSoftMaterial);
 begin
   if Assigned(FFile) then
