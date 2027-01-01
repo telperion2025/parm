@@ -441,9 +441,7 @@ unit opttail;
                           end;
                         useaddr:=(paranode.parasym.varspez in [vs_var,vs_constref]) or
                           ((paranode.parasym.varspez=vs_const) and
-                          paramanager.push_addr_param(paranode.parasym.varspez,paranode.parasym.vardef,p.proccalloption)) or
-                          ((paranode.parasym.varspez=vs_value) and
-                          is_open_array(paranode.parasym.vardef));
+                          paramanager.push_addr_param(paranode.parasym.varspez,paranode.parasym.vardef,p.proccalloption));
                         if useaddr then
                           begin
                             tempnode:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
@@ -499,7 +497,13 @@ unit opttail;
                     addstatement(nodes,copynodes);
 
                     { create goto }
+{$ifdef wasm}
+                    { WebAssembly has no goto. The call isn't part of a loop, so this
+                      continues with the loop around the whole routine }
+                    addstatement(nodes,ccontinuenode.create);
+{$else wasm}
                     addstatement(nodes,cgotonode.create(labelnode.labsym));
+{$endif wasm}
 
                     if assigned(usedcallnode.callcleanupblock) then
                       begin
@@ -529,6 +533,10 @@ unit opttail;
         oldnodes : tnode;
         i : longint;
         labelsym : tlabelsym;
+{$ifdef wasm}
+        loopnodes : tnode;
+        loopstatements : tstatementnode;
+{$endif wasm}
       begin
         { a routine's capturer is allocated and populated with captured
           parameters once at routine entry (before the label we would jump to),
@@ -553,7 +561,10 @@ unit opttail;
                  and slow down things anyways so a tail recursion call
                  makes no sense
                }
-               is_managed_type(vardef) then
+               is_managed_type(vardef) or
+               { every call makes its own copy of these }
+               ((varspez=vs_value) and
+                (is_open_array(vardef) or is_array_of_const(vardef))) then
               begin
 {$ifdef debug_opttail}
         writeln('====================================================================================');
@@ -634,8 +645,18 @@ unit opttail;
                   ctemprefnode.create(acc.temp),
                   cordconstnode.create(ord(acc.op=muln),acc.def,false)));
               end;
+{$ifdef wasm}
+            labelnode.free;
+            labelnode:=nil;
+            loopnodes:=internalstatements(loopstatements);
+            addstatement(loopstatements,oldnodes);
+            addstatement(loopstatements,cbreaknode.create);
+            addstatement(s,cwhilerepeatnode.create(
+              cordconstnode.create(1,pasbool1type,false),loopnodes,true,false));
+{$else wasm}
             addstatement(s,labelnode);
             addstatement(s,oldnodes);
+{$endif wasm}
             if assigned(acc.temp) then
               begin
                 addstatement(s,accumulate(acc,
@@ -643,8 +664,13 @@ unit opttail;
                   tabstractvarsym(acc.funcretsym).vardef,
                   cloadnode.create(acc.funcretsym,acc.funcretsym.owner)));
                 addstatement(s,ctempdeletenode.create_normal_temp(acc.temp));
+{$ifndef wasm}
                 do_firstpass(n);
+{$endif wasm}
               end;
+{$ifdef wasm}
+            do_firstpass(n);
+{$endif wasm}
 {$ifdef debug_opttail}
         writeln('====================================================================================');
         write('Tail call replaced by: ');
