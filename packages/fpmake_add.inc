@@ -171,6 +171,7 @@
   add_utmp(ADirectory+IncludeTrailingPathDelimiter('utmp'));
   add_uuid(ADirectory+IncludeTrailingPathDelimiter('uuid'));
   add_vcl_compat(ADirectory+IncludeTrailingPathDelimiter('vcl-compat'));
+  add_vulkan(ADirectory+IncludeTrailingPathDelimiter('vulkan'));
   add_wasm_job(ADirectory+IncludeTrailingPathDelimiter('wasm-job'));
   add_wasm_oi(ADirectory+IncludeTrailingPathDelimiter('wasm-oi'));
   add_wasm_utils(ADirectory+IncludeTrailingPathDelimiter('wasm-utils'));
