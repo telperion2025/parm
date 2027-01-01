@@ -4760,6 +4760,34 @@ implementation
 
     procedure tdebuginfodwarf3.appenddef_array(list: tasmlist; def: tarraydef);
       begin
+        { lldb, the debugger on macOS, ignores DW_AT_data_location, and shows an
+          array without an upper bound as empty -> do the same as dbgllvm: a
+          pointer to the first element, and two elements for an open array }
+        if (target_info.system in systems_darwin) and
+           is_special_array(def) then
+          begin
+            if is_dynamic_array(def) then
+              begin
+                append_entry(DW_TAG_pointer_type,false,[]);
+                append_labelentry_ref(DW_AT_type,def_dwarf_lab(def.elementdef));
+                finish_entry;
+                exit;
+              end;
+            append_entry(DW_TAG_array_type,true,[
+              DW_AT_byte_stride,DW_FORM_udata,def.elesize
+              ]);
+            append_labelentry_ref(DW_AT_type,def_dwarf_lab(def.elementdef));
+            finish_entry;
+            append_entry(DW_TAG_subrange_type,false,[
+              DW_AT_lower_bound,DW_FORM_udata,0,
+              DW_AT_upper_bound,DW_FORM_udata,1
+              ]);
+            append_labelentry_ref(DW_AT_type,def_dwarf_lab(def.rangedef));
+            finish_entry;
+            finish_children;
+            exit;
+          end;
+
         if not is_dynamic_array(def) then
           begin
             inherited appenddef_array(list,def);
@@ -4918,7 +4946,9 @@ implementation
         end;
 
       begin
-        if (ds_dwarf_cpp in current_settings.debugswitches) then
+        if (ds_dwarf_cpp in current_settings.debugswitches) or
+           { the debugger there is lldb, which ignores DW_AT_data_location }
+           (target_info.system in systems_darwin) then
           begin
             // At least LLDB 6.0.0 does not like this implementation of string types.
             // Call the inherited DWARF 2 implementation, which works fine.
