@@ -104,9 +104,71 @@ implementation
       symconst,symdef,symsym,symtype,aasmtai,aasmdata,aasmcpu,defutil,defcmp,
       procinfo,cgbase,cgexcept,pass_1,pass_2,parabase,compinnr,
       cpubase,cpuinfo,cpupi,
-      nbas,nld,ncon,ncnv,ncal,ninl,nmem,nadd,nutils,
+      nbas,nld,ncon,ncnv,ncal,ninl,nmem,nadd,nmat,nutils,
       tgobj,paramgr,
       cgutils,hlcgobj,hlcgcpu;
+
+{*****************************************************************************
+                                  Helpers
+*****************************************************************************}
+
+    { can the operands of the boolean expression n be tested one after the other? }
+    function is_short_circuit(n: tnode): boolean;
+      begin
+        result:=
+          (n.nodetype in [andn,orn]) and
+          is_boolean(n.resultdef) and
+          (not(cs_full_boolean_eval in n.localswitches) or
+           (anf_short_bool in taddnode(n).addnodeflags));
+      end;
+
+
+    { Evaluates the condition n, and branches to the block that is depth levels
+      further out if it is equal to branchif. The result of "and" and "or" is never
+      calculated: an engine would not find out that the second branch is not
+      needed then. }
+    procedure gen_branch(n: tnode; branchif: boolean; depth: longint);
+      var
+        list: TAsmList;
+      begin
+        list:=current_asmdata.CurrAsmList;
+        if is_short_circuit(n) then
+          begin
+            if (n.nodetype=orn)=branchif then
+              begin
+                gen_branch(taddnode(n).left,branchif,depth);
+                gen_branch(taddnode(n).right,branchif,depth);
+              end
+            else
+              begin
+                list.concat(taicpu.op_none(a_block));
+                gen_branch(taddnode(n).left,not branchif,0);
+                gen_branch(taddnode(n).right,branchif,depth+1);
+                list.concat(taicpu.op_none(a_end_block));
+              end;
+            exit;
+          end;
+        if (n.nodetype=notn) and
+           is_boolean(n.resultdef) and
+           is_boolean(tnotnode(n).left.resultdef) then
+          begin
+            gen_branch(tnotnode(n).left,not branchif,depth);
+            exit;
+          end;
+        secondpass(n);
+        if codegenerror then
+          exit;
+        thlcgwasm(hlcg).a_load_loc_stack(list,n.resultdef,n.location);
+        if is_64bit(n.resultdef) then
+          begin
+            list.concat(taicpu.op_none(a_i64_eqz));
+            branchif:=not branchif;
+          end;
+        if not branchif then
+          list.concat(taicpu.op_none(a_i32_eqz));
+        list.concat(taicpu.op_const(a_br_if,depth));
+        thlcgwasm(hlcg).decstack(list,1);
+      end;
 
 {*****************************************************************************
                            twasmwhilerepeatnode
@@ -114,15 +176,7 @@ implementation
 
     procedure twasmwhilerepeatnode.pass_generate_code_condition;
       begin
-        secondpass(left);
-        thlcgwasm(hlcg).a_load_loc_stack(current_asmdata.CurrAsmList,left.resultdef,left.location);
-
-        // reversing the condition
-        if not (lnf_checknegate in loopflags) then
-          current_asmdata.CurrAsmList.concat(taicpu.op_none(a_i32_eqz));
-
-        current_asmdata.CurrAsmList.concat(taicpu.op_const(a_br_if,1) );
-        thlcgwasm(hlcg).decstack(current_asmdata.CurrAsmList,1);
+        gen_branch(left,lnf_checknegate in loopflags,1);
       end;
 
 
@@ -146,6 +200,8 @@ implementation
 
         include(flowcontrol,fc_inflowcontrol);
         exclude(flowcontrol,fc_unwind_loop);
+
+        sync_regvars(true);
 
         current_asmdata.CurrAsmList.concat(taicpu.op_none(a_block));
         current_asmdata.CurrAsmList.concat(taicpu.op_none(a_loop));
@@ -178,6 +234,8 @@ implementation
         current_asmdata.CurrAsmList.concat(taicpu.op_none(a_end_block));
         hlcg.a_label(current_asmdata.CurrAsmList,lbreak);
 
+        sync_regvars(false);
+
         current_procinfo.CurrContinueLabel:=oldclabel;
         current_procinfo.CurrBreakLabel:=oldblabel;
 
@@ -201,6 +259,25 @@ implementation
 
         oldflowcontrol := flowcontrol;
         include(flowcontrol,fc_inflowcontrol);
+
+        if is_short_circuit(left) then
+          begin
+            if assigned(t1) then
+              current_asmdata.CurrAsmList.concat(taicpu.op_none(a_block));
+            current_asmdata.CurrAsmList.concat(taicpu.op_none(a_block));
+            gen_branch(left,false,0);
+            if assigned(right) then
+              secondpass(right);
+            if assigned(t1) then
+              begin
+                current_asmdata.CurrAsmList.concat(taicpu.op_const(a_br,1));
+                current_asmdata.CurrAsmList.concat(taicpu.op_none(a_end_block));
+                secondpass(t1);
+              end;
+            current_asmdata.CurrAsmList.concat(taicpu.op_none(a_end_block));
+            flowcontrol:=oldflowcontrol+(flowcontrol-[fc_inflowcontrol]);
+            exit;
+          end;
 
         //todo: MOVE all current_asm_data actions to Wasm HL CodeGen
 

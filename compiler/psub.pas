@@ -1391,7 +1391,7 @@ implementation
        if cs_opt_use_load_modify_store in current_settings.optimizerswitches then
          do_optloadmodifystore(code,RedoDFA);
 
-{$if defined(aarch64) or defined(x86_64)}
+{$if defined(aarch64) or defined(x86_64) or defined(wasm)}
 {$ifndef llvm}
        if cs_opt_level3 in current_settings.optimizerswitches then
          ReorderAdditions(code);

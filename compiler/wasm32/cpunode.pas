@@ -34,7 +34,7 @@ implementation
     ncgadd, ncgcal,ncgmat,ncginl,
 
     nwasmbas,nwasmadd,nwasmcal,nwasmmat,nwasmflw,nwasmcnv,nwasmset,nwasminl,nwasmld,
-    nwasmmem,
+    nwasmmem,nwasmcon,
     { these are not really nodes }
     nwasmutil,
     { symtable }
