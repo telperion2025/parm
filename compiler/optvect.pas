@@ -50,9 +50,10 @@
   Every value of a plan has a lane size. A block of N iterations keeps a value in
   max(1,N*size/16) registers, so values of different sizes can be mixed.
 
-  Results never change: reductions of floating point numbers are only done with
-  FASTMATH, and everything that might depend on the order of the iterations
-  is left alone.
+  Results never change: sums of floating point numbers are added up in the
+  original order, one item after the other, if FASTMATH is not set. Then only
+  what is added is calculated for several iterations at once. Everything else
+  that might depend on the order of the iterations is left alone.
 }
 unit optvect;
 
@@ -88,7 +89,7 @@ unit optvect;
         vo_mla,vo_mls,     { c+a*b, c-a*b }
         vo_wmul,           { product with twice the lane size }
         vo_neg,vo_abs,vo_min,vo_max,
-        vo_shl,vo_shr,     { by imm }
+        vo_shl,vo_shr,     { by imm; signed: copies of the sign are shifted in }
         { bits }
         vo_and,vo_or,vo_xor,vo_not,
         vo_select,         { bits of b where a is set, else those of c }
@@ -124,6 +125,12 @@ unit optvect;
         home : longint;
         { vo_phi: vo_add, vo_and, vo_or, vo_xor, vo_min, vo_max, vo_fadd, vo_fmin, vo_fmax }
         redop : tvecop;
+        { For vo_phi and the additions and subtractions of its sum: the order of the
+          iterations has to be kept. The sum is in lane 0 of a single register. Everything
+          is done by the last one (chainend of the vo_phi); its registers after the
+          first one are free for items that have to be moved to lane 0. }
+        ordered : boolean;
+        chainend : longint;
       end;
 
       tvecregs = array of array[0..vec_max_regs_per_value-1] of byte;
@@ -150,6 +157,8 @@ unit optvect;
           values with a permanent register have room for permlanes iterations;
           stepregs are the ones for the increments of vo_index }
         function assignregs(n,permlanes : longint;out regs : tvecregs) : boolean;
+        { is there a sum whose order has to be kept? }
+        function hasordered : boolean;
         { decides which values are needed, merges multiplications and additions
           and chooses the number of iterations per round }
         function finish : boolean;
@@ -181,6 +190,12 @@ unit optvect;
       vec_overwrite_a = [vo_select];
       vec_overwrite_c = [vo_mla,vo_mls,vo_fma];
       vec_no_register = 255;
+      { Work per iteration from which on a loop with a sum whose order has to be kept is
+        vectorised, and the number of iterations it needs then. An integer operation
+        counts 1, one with floating point numbers 2, a division or square root 10.
+        Measured on an Apple M4. }
+      vec_min_ordered_work = 21;
+      vec_min_ordered_iterations = 16;
 
     var
       cvecloopnode : tvecloopnodeclass = nil;
@@ -247,7 +262,10 @@ unit optvect;
 
     function tvecplan.regcount(v,n : longint) : longint;
       begin
-        result:=max(longint(1),n*values[v].size div 16);
+        if values[v].ordered then
+          result:=1
+        else
+          result:=max(longint(1),n*values[v].size div 16);
       end;
 
 
@@ -286,22 +304,24 @@ unit optvect;
       procedure use(v,by : longint);
         begin
           if v>=0 then
-            values[v].lastuse:=by;
+            values[v].lastuse:=max(values[v].lastuse,by);
         end;
 
       var
         i : longint;
       begin
         for i:=0 to count-1 do
-          begin
-            values[i].lastuse:=-1;
-            if values[i].live then
+          values[i].lastuse:=-1;
+        for i:=0 to count-1 do
+          if values[i].live then
+            if values[i].ordered and (values[i].op<>vo_phi) then
+              use(values[i].b,values[values[i].home].chainend)
+            else
               begin
                 use(values[i].a,i);
                 use(values[i].b,i);
                 use(values[i].c,i);
               end;
-          end;
       end;
 
 
@@ -347,7 +367,7 @@ unit optvect;
         end;
 
       var
-        i,reuse : longint;
+        i,j,reuse : longint;
         v : tvecvalue;
       begin
         result:=false;
@@ -387,6 +407,28 @@ unit optvect;
             if not v.live or (v.op in vec_persistent) then
               continue;
             reuse:=-1;
+            if v.ordered then
+              begin
+                if values[v.home].chainend<>i then
+                  continue;
+                regs[i][0]:=regs[v.home][0];
+                { at most one for every second item, as items that are in lane 0 need none }
+                j:=0;
+                for reuse:=0 to vec_max_regs-1 do
+                  if (reuse in available) and (j<min(max(n div 2,1),vec_max_regs_per_value-1)) then
+                    begin
+                      inc(j);
+                      regs[i][j]:=reuse;
+                    end;
+                if j=0 then
+                  exit;
+                j:=i;
+                repeat
+                  release(values[j].b,i,-1);
+                  j:=values[j].a;
+                until j=v.home;
+                continue;
+              end;
             if v.home>=0 then
               regs[i]:=regs[v.home]
             else if v.op<>vo_store then
@@ -421,6 +463,17 @@ unit optvect;
       end;
 
 
+    function tvecplan.hasordered : boolean;
+      var
+        i : longint;
+      begin
+        for i:=0 to count-1 do
+          if values[i].live and values[i].ordered then
+            exit(true);
+        result:=false;
+      end;
+
+
     function tvecplan.finish : boolean;
 
       function singleuse(v : longint;op : tvecop) : boolean;
@@ -429,7 +482,7 @@ unit optvect;
         end;
 
       var
-        i,h,minmem,maxsize,n : longint;
+        i,h,minmem,maxsize,n,work : longint;
         regs : tvecregs;
       begin
         result:=false;
@@ -460,6 +513,28 @@ unit optvect;
             end;
         countuses;
         findlastuses;
+
+        { If the order of the additions has to be kept, they take most of the time of a
+          simple loop, and the scalar loop is as fast. Only when there is much to calculate
+          for each item it pays to do that for several items at once. }
+        if hasordered then
+          begin
+            work:=0;
+            for i:=0 to count-1 do
+              if values[i].live and not values[i].ordered then
+                case values[i].op of
+                  vo_fdiv,vo_fsqrt:
+                    inc(work,10);
+                  vo_itof,vo_fadd..vo_fmul,vo_fneg..vo_fmax,vo_fcmpeq..vo_fcmpge:
+                    inc(work,2);
+                  vo_const..vo_store,vo_ext..vo_ftrunc:
+                    ;
+                  else
+                    inc(work);
+                end;
+            if work<vec_min_ordered_work then
+              exit;
+          end;
 
         minmem:=16;
         maxsize:=1;
@@ -628,6 +703,8 @@ unit optvect;
 
       tvectorizer = object
         loop : tfornode;
+        { the loops around it, the innermost one last }
+        outerloops : array of tfornode;
         { values of the counter in the loop }
         counterrange : tordrange;
         plan : tvecplan;
@@ -665,6 +742,7 @@ unit optvect;
         function readscalar(nr : longint) : longint;
         function exactsingle(n : tnode) : boolean;
         function evalint(n : tnode;size : byte) : longint;
+        function evaldiv(n : tmoddivnode;size : byte) : longint;
         function evalfloat(n : tnode;size : byte) : longint;
         function compare(nt : tnodetype;l,r : tnode) : longint;
         function minmax(n : tinlinenode;ismax : boolean;size : byte) : longint;
@@ -681,6 +759,7 @@ unit optvect;
         function build(needlast : boolean) : tnode;
         procedure init(n : tfornode);
         procedure done;
+        function outercounterrange(n : tnode;var r : tordrange) : boolean;
       end;
 
 
@@ -857,10 +936,57 @@ unit optvect;
       end;
 
 
+    { the values of the counter in the loop n }
+    function rangeofcounter(n : tfornode) : tordrange;
+      begin
+        result:=typerange(n.left.resultdef.size,is_signed(n.left.resultdef));
+        if n.right.nodetype=ordconstn then
+          if lnf_backward in n.loopflags then
+            result.high:=tordconstnode(n.right).value
+          else
+            result.low:=tordconstnode(n.right).value;
+        if n.t1.nodetype=ordconstn then
+          if lnf_backward in n.loopflags then
+            result.low:=tordconstnode(n.t1).value
+          else
+            result.high:=tordconstnode(n.t1).value;
+      end;
+
+
+    { is n the counter of a loop around this one? }
+    function tvectorizer.outercounterrange(n : tnode;var r : tordrange) : boolean;
+      var
+        i : longint;
+      begin
+        result:=false;
+        { there the counter may be changed in the loop }
+        if [m_tp7,m_mac]*current_settings.modeswitches<>[] then
+          exit;
+        for i:=high(outerloops) downto 0 do
+          if (outerloops[i].left.nodetype=n.nodetype) and outerloops[i].left.isequal(n) and
+             isvecint(n.resultdef) and isprivatevar(n) then
+            begin
+              r:=rangeofcounter(outerloops[i]);
+              exit(true);
+            end;
+      end;
+
+
     { the values the integer expression n can have }
     function tvectorizer.valuerange(n : tnode) : tordrange;
+
+      { [l,h], if it fits the type of n }
+      procedure limit(const l,h : Tconstexprint);
+        begin
+          if not l.overflow and not h.overflow and (l>=result.low) and (h<=result.high) then
+            begin
+              result.low:=l;
+              result.high:=h;
+            end;
+        end;
+
       var
-        r : tordrange;
+        r,r2 : tordrange;
       begin
         if iscounter(n) then
           exit(counterrange);
@@ -875,8 +1001,29 @@ unit optvect;
             if isvecint(ttypeconvnode(n).left.resultdef) then
               begin
                 r:=valuerange(ttypeconvnode(n).left);
-                if (r.low>=result.low) and (r.high<=result.high) then
-                  result:=r;
+                limit(r.low,r.high);
+              end;
+          loadn,temprefn:
+            if outercounterrange(n,r) then
+              limit(r.low,r.high);
+          addn,subn:
+            if isvecint(taddnode(n).left.resultdef) and isvecint(taddnode(n).right.resultdef) then
+              begin
+                r:=valuerange(taddnode(n).left);
+                r2:=valuerange(taddnode(n).right);
+                if n.nodetype=addn then
+                  limit(r.low+r2.low,r.high+r2.high)
+                else
+                  limit(r.low-r2.high,r.high-r2.low);
+              end;
+          divn:
+            if isvecint(tmoddivnode(n).left.resultdef) and
+               (tmoddivnode(n).right.nodetype=ordconstn) and
+               (tordconstnode(tmoddivnode(n).right).value>0) then
+              begin
+                r:=valuerange(tmoddivnode(n).left);
+                limit(r.low div tordconstnode(tmoddivnode(n).right).value,
+                  r.high div tordconstnode(tmoddivnode(n).right).value);
               end;
           else
             ;
@@ -921,17 +1068,7 @@ unit optvect;
         loop:=n;
         plan:=tvecplan.create;
         plan.backward:=lnf_backward in n.loopflags;
-        counterrange:=typerange(n.left.resultdef.size,is_signed(n.left.resultdef));
-        if n.right.nodetype=ordconstn then
-          if plan.backward then
-            counterrange.high:=tordconstnode(n.right).value
-          else
-            counterrange.low:=tordconstnode(n.right).value;
-        if n.t1.nodetype=ordconstn then
-          if plan.backward then
-            counterrange.low:=tordconstnode(n.t1).value
-          else
-            counterrange.high:=tordconstnode(n.t1).value;
+        counterrange:=rangeofcounter(n);
         plan.smallcounter:=(counterrange.low>=low(longint)) and (counterrange.high<=high(longint));
         failed:=false;
         inbranch:=false;
@@ -952,6 +1089,7 @@ unit optvect;
         scalars:=nil;
         splats:=nil;
         memreads:=nil;
+        outerloops:=nil;
       end;
 
 
@@ -1431,6 +1569,43 @@ unit optvect;
 
 
     { evaluates the lowest size bytes of an integer }
+    { division by a power of two }
+    function tvectorizer.evaldiv(n : tmoddivnode;size : byte) : longint;
+      var
+        r : tordrange;
+        nsize,s,l : longint;
+        power : longint;
+        signed : boolean;
+      begin
+        nsize:=n.resultdef.size;
+        if (n.right.nodetype<>ordconstn) or
+           not isvecint(n.left.resultdef) or
+           (n.left.resultdef.size<>nsize) or
+           (is_signed(n.left.resultdef)<>is_signed(n.resultdef)) or
+           (tordconstnode(n.right).value<2) or
+           not ispowerof2(tordconstnode(n.right).value,power) or
+           (power>=nsize*8-1) then
+          exit(fail);
+        { this needs also the upper bits }
+        r:=valuerange(n.left);
+        if r.low>=0 then
+          begin
+            s:=max(longint(size),min(nsize,commonsize(r,typerange(1,false),signed)));
+            if power>=s*8 then
+              exit(fail);
+            exit(resize(newvalue(vo_shr,s,evalint(n.left,s),-1,-1,power),false,size));
+          end;
+        { negative values are rounded towards zero }
+        l:=evalint(n.left,nsize);
+        if power=1 then
+          s:=l
+        else
+          s:=newvalue(vo_shr,nsize,l,-1,-1,nsize*8-1,true);
+        s:=newvalue(vo_shr,nsize,s,-1,-1,nsize*8-power);
+        result:=resize(newvalue(vo_shr,nsize,newvalue(vo_add,nsize,l,s),-1,-1,power,true),false,size);
+      end;
+
+
     function tvectorizer.evalint(n : tnode;size : byte) : longint;
       var
         r,r2 : tordrange;
@@ -1518,6 +1693,8 @@ unit optvect;
               result:=resize(newvalue(vo_shr,s,evalint(tshlshrnode(n).left,s),-1,-1,
                 tordconstnode(tshlshrnode(n).right).value.svalue),false,size);
             end;
+          divn:
+            result:=evaldiv(tmoddivnode(n),size);
           unaryminusn:
             result:=newvalue(vo_neg,size,evalint(tunarynode(n).left,size));
           notn:
@@ -1599,7 +1776,8 @@ unit optvect;
         src : tnode;
         sv : single;
         dv : double;
-        exact : boolean;
+        exact,issigned : boolean;
+        r : tordrange;
         p : tcallparanode;
       begin
         result:=-1;
@@ -1674,8 +1852,18 @@ unit optvect;
               src:=ttypeconvnode(n).left;
               if ttypeconvnode(n).convtype=tc_int_2_real then
                 begin
-                  if not isvecint(src.resultdef) or (src.resultdef.size>size) then
+                  if not isvecint(src.resultdef) then
                     exit(fail);
+                  if src.resultdef.size>size then
+                    begin
+                      r:=valuerange(src);
+                      s:=commonsize(r,r,issigned);
+                      if (s=0) or (s>size) then
+                        exit(fail);
+                      if s<size then
+                        issigned:=true;
+                      exit(newvalue(vo_itof,size,evalint(src,size),-1,-1,0,issigned));
+                    end;
                   result:=newvalue(vo_itof,size,evalint(src,size),-1,-1,0,
                     is_signed(src.resultdef) or (src.resultdef.size<size));
                 end
@@ -2080,10 +2268,15 @@ unit optvect;
                 op:=vo_fadd;
               if not(op in [vo_add,vo_and,vo_or,vo_xor,vo_min,vo_max,vo_fadd,vo_fmin,vo_fmax]) then
                 exit;
+              plan.values[scalars[i].phi].redop:=op;
               if (op in [vo_fadd,vo_fmin,vo_fmax]) and
                  not(cs_opt_fastmath in current_settings.optimizerswitches) then
-                exit;
-              plan.values[scalars[i].phi].redop:=op;
+                begin
+                  if op<>vo_fadd then
+                    exit;
+                  plan.values[scalars[i].phi].ordered:=true;
+                  plan.values[scalars[i].phi].chainend:=v;
+                end;
               if op in [vo_min,vo_max] then
                 plan.values[scalars[i].phi].signed:=plan.values[v].signed;
               { follow the chain of operations back to the value of the previous iteration }
@@ -2101,6 +2294,7 @@ unit optvect;
                 if (v<>scalars[i].value) and (plan.values[v].home>=0) then
                   exit;
                 plan.values[v].home:=scalars[i].phi;
+                plan.values[v].ordered:=plan.values[scalars[i].phi].ordered;
                 next:=plan.values[v].a;
                 other:=plan.values[v].b;
                 { the chain is in the first operand, except if they can be swapped }
@@ -2204,7 +2398,7 @@ unit optvect;
         if (n.localswitches*[cs_check_range,cs_check_overflow,cs_check_fpu_exceptions]<>[]) or
            not(n.nodetype in [blockn,statementn,nothingn,tempcreaten,tempdeleten,assignn,inlinen,callparan,ifn,
              loadn,temprefn,ordconstn,realconstn,pointerconstn,niln,typeconvn,vecn,derefn,subscriptn,
-             addn,subn,muln,slashn,andn,orn,xorn,shln,shrn,notn,unaryminusn,
+             addn,subn,muln,divn,slashn,andn,orn,xorn,shln,shrn,notn,unaryminusn,
              equaln,unequaln,ltn,lten,gtn,gten]) then
           pvectorizer(arg)^.fail
         else
@@ -2514,7 +2708,10 @@ unit optvect;
         lanes:=plan.restlanes;
         if lanes=0 then
           lanes:=plan.mainlanes;
-        threshold:=max(lanes*2,8)+ord(needlast);
+        threshold:=max(lanes*2,8);
+        if plan.hasordered then
+          threshold:=max(threshold,vec_min_ordered_iterations);
+        inc(threshold,ord(needlast));
         fromconst:=loop.right.nodetype=ordconstn;
         if fromconst then
           fromvalue:=tordconstnode(loop.right).value;
@@ -2598,7 +2795,10 @@ unit optvect;
                   reddef:=s64inttype
                 else
                   reddef:=u32inttype;
-              scalars[i].temp:=newtemp(after,reddef,firstvalue(redop,i));
+              if plan.values[scalars[i].phi].ordered then
+                scalars[i].temp:=newtemp(after,reddef,cleancopy(scalars[i].node))
+              else
+                scalars[i].temp:=newtemp(after,reddef,firstvalue(redop,i));
               plan.values[scalars[i].phi].imm:=2+length(arrays)+length(splats)+length(order);
               setlength(order,length(order)+1);
               order[high(order)]:=i;
@@ -2609,7 +2809,8 @@ unit optvect;
         for i:=high(order) downto 0 do
           begin
             hp:=temp(scalars[order[i]].temp);
-            if plan.values[scalars[order[i]].phi].redop in [vo_min,vo_max,vo_fmin,vo_fmax] then
+            if plan.values[scalars[order[i]].phi].ordered or
+               (plan.values[scalars[order[i]].phi].redop in [vo_min,vo_max,vo_fmin,vo_fmax]) then
               include(hp.flags,nf_modify)
             else
               include(hp.flags,nf_write);
@@ -2630,7 +2831,7 @@ unit optvect;
             redop:=plan.values[scalars[i].phi].redop;
             reddef:=scalars[i].node.resultdef;
             value:=temp(scalars[i].temp);
-            if not(redop in [vo_min,vo_max,vo_fmin,vo_fmax]) then
+            if not plan.values[scalars[i].phi].ordered and not(redop in [vo_min,vo_max,vo_fmin,vo_fmax]) then
               begin
                 case redop of
                   vo_and: nt:=andn;
@@ -2708,6 +2909,9 @@ unit optvect;
       tvectorizeinfo = record
         beforechange : tbeforevectorize;
         changed : boolean;
+        outerloops : array of tfornode;
+        { vectorizeloop }
+        handler : staticforeachnodefunction;
       end;
       pvectorizeinfo = ^tvectorizeinfo;
 
@@ -2721,9 +2925,20 @@ unit optvect;
         result:=fen_false;
         if n.nodetype<>forn then
           exit;
+        { the innermost loops first }
+        result:=fen_norecurse_false;
+        foreachnodestatic(pm_postprocess,tfornode(n).right,pvectorizeinfo(arg)^.handler,arg);
+        foreachnodestatic(pm_postprocess,tfornode(n).t1,pvectorizeinfo(arg)^.handler,arg);
+        with pvectorizeinfo(arg)^ do
+          setlength(outerloops,length(outerloops)+1);
+        pvectorizeinfo(arg)^.outerloops[high(pvectorizeinfo(arg)^.outerloops)]:=tfornode(n);
+        foreachnodestatic(pm_postprocess,tfornode(n).t2,pvectorizeinfo(arg)^.handler,arg);
+        with pvectorizeinfo(arg)^ do
+          setlength(outerloops,length(outerloops)-1);
         storefilepos:=current_filepos;
         current_filepos:=n.fileinfo;
         v.init(tfornode(n));
+        v.outerloops:=copy(pvectorizeinfo(arg)^.outerloops);
         if v.analyze(needlast) then
           begin
             if not pvectorizeinfo(arg)^.changed and assigned(pvectorizeinfo(arg)^.beforechange) then
@@ -2755,8 +2970,9 @@ unit optvect;
           exit;
         info.beforechange:=beforechange;
         info.changed:=false;
-        { the innermost loops first }
-        foreachnodestatic(pm_preprocess,node,@vectorizeloop,@info);
+        info.outerloops:=nil;
+        info.handler:=@vectorizeloop;
+        foreachnodestatic(pm_postprocess,node,@vectorizeloop,@info);
         result:=info.changed;
       end;
 
