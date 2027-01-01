@@ -34,7 +34,7 @@ begin
       Last:=StrToIntDef(ParamStr(4),0);
       Format:=TPTCFormatFactory.CreateNew(32,$FF0000,$FF00,$FF);
       Console:=TPTCConsoleFactory.CreateNew;
-      Console.Open('PARM software renderer',Width,Height,Format);
+      Console.Open('PARMA software renderer',Width,Height,Format);
       Timer:=TPTCTimerFactory.CreateNew;
       Timer.Start;
       Pictures:=0;
