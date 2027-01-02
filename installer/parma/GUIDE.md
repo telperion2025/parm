@@ -1,6 +1,6 @@
 # PARMA: install and use
 
-PARMA, short for Pascal for ARM (And Others), is a branch of Free Pascal that compiles through LLVM, for programs that run about as fast as C.
+PARMA, short for Pascal for ARM (And Others), is a branch of Free Pascal whose own code generator makes programs that run about as fast as C. It can also compile through LLVM.
 
 ## Install
 
@@ -46,14 +46,18 @@ With `-dDEBUG` you get a folder such as `hello.dSYM` next to the program. Keep t
 
 To use an option for all your programs, put it in `~/.parma/etc/parma-user.cfg`, one per line.
 
-## Floating point
+## Compile through LLVM
 
-From `-O2`, PARMA lets LLVM calculate with several numbers at once, as C compilers do. Dividing a float by zero then gives infinity, where Free Pascal raises an error.
+```
+parma -Vllvm -O3 hello.pas
+```
 
-- `-OoNORELAXFP` brings back Free Pascal's behaviour, and makes array maths slower.
+PARMA has two code generators. Without an option it uses its own. With `-Vllvm`, it compiles through LLVM, as PARMA did up to version 0.9.3. Which one makes the faster program depends on the program, so try both if speed matters.
+
+- Put `-Vllvm` on the command line. It doesn't work in `parma-user.cfg`.
+- The two can't use each other's compiled units. If you change from one to the other, add `-B` to compile your units again.
+- From `-O2`, LLVM may calculate with several floats at once, as C compilers do. Dividing a float by zero then gives infinity. `-OoNORELAXFP` prevents that, and makes array maths slower.
 - `-OoFASTMATH` also lets the compiler reorder calculations, so results can differ slightly.
-
-Build a program and its own units with the same setting.
 
 ## If something goes wrong
 
